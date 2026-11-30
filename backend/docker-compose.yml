@@ -1,0 +1,33 @@
+# Entorno local: PostgreSQL + API.
+#   docker compose up -d --build
+# API en http://localhost:3000/api/health
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: parkmayab
+      POSTGRES_USER: parkmayab
+      POSTGRES_PASSWORD: parkmayab
+    ports:
+      - "5433:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U parkmayab -d parkmayab"]
+      interval: 3s
+      retries: 20
+
+  api:
+    build: .
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      PORT: 3000
+      DATABASE_URL: postgres://parkmayab:parkmayab@db:5432/parkmayab
+      JWT_SECRET: desarrollo-local-no-usar-en-produccion
+    ports:
+      - "3000:3000"
+
+volumes:
+  pgdata:
