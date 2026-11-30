@@ -5,11 +5,12 @@ import 'package:sqflite/sqflite.dart';
 /// para usar la app sin conexión, más la foto de cada reserva.
 ///
 /// Entidades: slots, reservations y vehicles.
+/// (Los permisos no se guardan: se consultan siempre al servidor.)
 class AppDatabase {
   AppDatabase._();
   static final AppDatabase instance = AppDatabase._();
 
-  static const _version = 2;
+  static const _version = 3;
   Database? _db;
 
   Future<Database> get database async => _db ??= await _open();
@@ -20,11 +21,13 @@ class AppDatabase {
       path,
       version: _version,
       onCreate: (db, _) => _createTables(db),
-      // La versión 1 (Parcial 2) guardaba todo localmente: se reemplaza.
+      // v1 (Parcial 2) guardaba todo localmente; v2 no tenía tipo de cajón.
+      // Como es una copia del servidor, se recrean las tablas.
       onUpgrade: (db, oldVersion, _) async {
-        if (oldVersion < 2) {
+        if (oldVersion < 3) {
           await db.execute('DROP TABLE IF EXISTS slots');
           await db.execute('DROP TABLE IF EXISTS reservations');
+          await db.execute('DROP TABLE IF EXISTS vehicles');
           await _createTables(db);
         }
       },
@@ -39,7 +42,7 @@ class AppDatabase {
         wing TEXT NOT NULL,
         number INTEGER NOT NULL,
         status INTEGER NOT NULL,
-        accessible INTEGER NOT NULL DEFAULT 0,
+        kind INTEGER NOT NULL DEFAULT 0,
         mine INTEGER NOT NULL DEFAULT 0
       )''');
     await db.execute('''
@@ -49,7 +52,7 @@ class AppDatabase {
         slot_code TEXT NOT NULL,
         floor INTEGER NOT NULL,
         wing TEXT NOT NULL,
-        accessible INTEGER NOT NULL DEFAULT 0,
+        slot_kind INTEGER NOT NULL DEFAULT 0,
         vehicle_id INTEGER,
         plate TEXT NOT NULL,
         status INTEGER NOT NULL,

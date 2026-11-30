@@ -6,6 +6,9 @@ class UserProfile {
   final String studentId;
   final String email;
 
+  /// 'student' o 'caa' (personal que autoriza permisos).
+  final String role;
+
   /// Solo el nombre del archivo; ver [AppPaths].
   final String? photoFile;
 
@@ -14,8 +17,11 @@ class UserProfile {
     required this.name,
     required this.studentId,
     required this.email,
+    this.role = 'student',
     this.photoFile,
   });
+
+  bool get isCaa => role == 'caa';
 
   String get firstName => name.trim().split(' ').first;
 
@@ -29,6 +35,7 @@ class UserProfile {
         name: name,
         studentId: studentId,
         email: email,
+        role: role,
         photoFile: photoFile ?? this.photoFile,
       );
 }

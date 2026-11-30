@@ -1,6 +1,7 @@
 import '../entities/announcement.dart';
 import '../entities/app_settings.dart';
 import '../entities/parking_slot.dart';
+import '../entities/permit.dart';
 import '../entities/reservation.dart';
 import '../entities/user_profile.dart';
 import '../entities/vehicle.dart';
@@ -42,6 +43,20 @@ abstract class VehicleRepository {
   Future<Vehicle> create(Vehicle vehicle);
   Future<Vehicle> update(Vehicle vehicle);
   Future<void> delete(int id);
+}
+
+abstract class PermitRepository {
+  /// Mis solicitudes (alumno).
+  Future<List<Permit>> mine();
+  Future<Permit> submit(PermitRequest request);
+
+  /// Solicitudes para revisión (solo CAA). status: pending, approved o rejected.
+  Future<List<Permit>> forReview(PermitStatus status);
+  Future<Permit> approve(int id, {String? note});
+  Future<Permit> reject(int id, String note);
+
+  /// Encabezados para descargar la foto del comprobante (token de sesión).
+  Map<String, String> get evidenceHeaders;
 }
 
 abstract class AnnouncementRepository {

@@ -7,7 +7,9 @@ import '../../core/constants.dart';
 import '../../core/errors.dart';
 import '../../core/theme.dart';
 import '../../domain/entities/parking_slot.dart';
+import '../../domain/entities/permit.dart';
 import '../../domain/entities/vehicle.dart';
+import '../../domain/usecases/usecases.dart';
 import '../../domain/repositories/services.dart';
 import '../controllers/parking_controller.dart';
 import '../controllers/shell_controller.dart';
@@ -15,8 +17,8 @@ import '../routes.dart';
 import '../widgets/common.dart';
 
 /// Formulario de nueva reserva: vehículo (lista), horas estimadas (número),
-/// cajón accesible (lógico), foto (cámara/galería), nota dictada por voz y
-/// captura del GPS al confirmar.
+/// foto (cámara/galería), nota dictada por voz y captura del GPS al confirmar.
+/// Los cajones exclusivos (azules y verdes) ya vienen definidos por el edificio.
 class ReserveScreen extends StatefulWidget {
   const ReserveScreen({super.key, required this.slot});
   final ParkingSlot slot;
@@ -30,7 +32,6 @@ class _ReserveScreenState extends State<ReserveScreen> {
   String? _photoFile;
   int? _vehicleId;
   int _hours = 2;
-  late bool _accessible = widget.slot.accessible;
   bool _listening = false;
   String _noteBeforeDictation = '';
 
@@ -102,7 +103,6 @@ class _ReserveScreenState extends State<ReserveScreen> {
         slot: widget.slot,
         vehicle: vehicle,
         estimatedHours: _hours,
-        needsAccessible: _accessible,
         photoFile: _photoFile,
         note: _noteCtrl.text,
       );
@@ -125,7 +125,14 @@ class _ReserveScreenState extends State<ReserveScreen> {
     final s = widget.slot;
     final c = context.watch<ParkingController>();
     final g = c.geofence;
-    final vehicles = c.vehicles;
+    // En un cajón verde solo cuentan los eléctricos con permiso aprobado.
+    final vehicles = s.electric
+        ? c.vehicles
+            .where((v) =>
+                v.isElectric &&
+                hasApprovedPermit(c.permits, PermitType.electric, vehicleId: v.id))
+            .toList()
+        : c.vehicles;
     _vehicleId ??= vehicles.where((v) => v.insuranceValid).firstOrNull?.id ??
         vehicles.firstOrNull?.id;
 
@@ -143,6 +150,7 @@ class _ReserveScreenState extends State<ReserveScreen> {
                 '${AppConstants.reservationMinutes} min para llegar'),
             const InfoChip(Icons.login, 'Entrada 1'),
             if (s.accessible) const InfoChip(Icons.accessible, 'Cajón accesible'),
+            if (s.electric) const InfoChip(Icons.bolt, 'Cajón para eléctricos'),
           ])),
           const SectionTag('Tu vehículo'),
           Pad(vehicles.isEmpty
@@ -164,19 +172,6 @@ class _ReserveScreenState extends State<ReserveScreen> {
           Pad(_HoursField(
             hours: _hours,
             onChanged: (h) => setState(() => _hours = h),
-          )),
-          const SizedBox(height: 4),
-          Pad(SwitchListTile.adaptive(
-            contentPadding: EdgeInsets.zero,
-            activeTrackColor: AppColors.orange,
-            secondary: Icon(Icons.accessible,
-                color: _accessible ? AppColors.orange : AppColors.grey),
-            title: const Text('Necesito cajón accesible'),
-            subtitle: Text(s.accessible
-                ? 'Este cajón es para movilidad reducida.'
-                : 'Movilidad reducida o permiso especial.'),
-            value: _accessible,
-            onChanged: (v) => setState(() => _accessible = v),
           )),
           const SectionTag('Foto de tu vehículo'),
           Pad(_PhotoPicker(
@@ -230,12 +225,20 @@ class _SlotBanner extends StatelessWidget {
   Widget build(BuildContext context) {
     return Container(
       height: 180,
-      decoration: const BoxDecoration(gradient: AppColors.orangeGradient),
+      decoration: BoxDecoration(
+        gradient: slot.exclusive ? null : AppColors.orangeGradient,
+        color: slot.accessible
+            ? AppColors.accessible
+            : (slot.electric ? AppColors.electric : null),
+      ),
       child: Stack(children: [
         Positioned(
           right: -30,
           bottom: -40,
-          child: Icon(Icons.local_parking,
+          child: Icon(
+              slot.accessible
+                  ? Icons.accessible
+                  : (slot.electric ? Icons.bolt : Icons.local_parking),
               size: 220, color: Colors.white.withValues(alpha: 0.12)),
         ),
         Center(

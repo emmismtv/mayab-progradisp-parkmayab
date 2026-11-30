@@ -1,3 +1,5 @@
+import 'parking_slot.dart';
+
 /// Ciclo de vida de una reserva:
 /// active -> used (entró por la pluma) -> completed (salió)
 /// active -> expired | cancelled
@@ -11,7 +13,7 @@ class Reservation {
   final String slotCode;
   final int floor;
   final String wing;
-  final bool accessible;
+  final SlotKind slotKind;
   final int? vehicleId;
   final String plate;
   final ReservationStatus status;
@@ -35,7 +37,7 @@ class Reservation {
     required this.slotCode,
     required this.floor,
     required this.wing,
-    this.accessible = false,
+    this.slotKind = SlotKind.regular,
     this.vehicleId,
     required this.plate,
     required this.status,
@@ -66,7 +68,7 @@ class Reservation {
         slotCode: slotCode,
         floor: floor,
         wing: wing,
-        accessible: accessible,
+        slotKind: slotKind,
         vehicleId: vehicleId,
         plate: plate,
         status: status ?? this.status,
@@ -91,7 +93,6 @@ class ReservationRequest {
   final double lat;
   final double lng;
   final int estimatedHours;
-  final bool needsAccessible;
   final String? note;
   final bool demo;
 
@@ -101,7 +102,6 @@ class ReservationRequest {
     required this.lat,
     required this.lng,
     required this.estimatedHours,
-    required this.needsAccessible,
     this.note,
     this.demo = false,
   });

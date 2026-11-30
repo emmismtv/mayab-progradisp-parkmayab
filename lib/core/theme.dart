@@ -21,6 +21,10 @@ class AppColors {
   static const occupied = Color(0xFFE53935);
   static const reserved = Color(0xFFF2A81E);
 
+  /// Cajones exclusivos: azul (movilidad reducida) y verde (eléctricos).
+  static const accessible = Color(0xFF2F6FDB);
+  static const electric = Color(0xFF1E8E4E);
+
   static const orangeGradient = LinearGradient(
     colors: [orange, orangeLight],
     begin: Alignment.topLeft,

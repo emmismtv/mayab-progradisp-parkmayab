@@ -1,9 +1,14 @@
+import 'dart:convert';
+
 import 'package:shared_preferences/shared_preferences.dart';
+
+import '../../core/app_paths.dart';
 
 import '../../core/errors.dart';
 import '../../core/sync_status.dart';
 import '../../domain/entities/announcement.dart';
 import '../../domain/entities/parking_slot.dart';
+import '../../domain/entities/permit.dart';
 import '../../domain/entities/reservation.dart';
 import '../../domain/entities/user_profile.dart';
 import '../../domain/entities/vehicle.dart';
@@ -57,7 +62,7 @@ class ApiAuthRepository implements AuthRepository {
   }
 
   Map<String, dynamic> _userJson(UserProfile u) =>
-      {'id': u.id, 'name': u.name, 'studentId': u.studentId, 'email': u.email};
+      {'id': u.id, 'name': u.name, 'studentId': u.studentId, 'email': u.email, 'role': u.role};
 
   @override
   Future<UserProfile?> restoreSession() async {
@@ -218,6 +223,54 @@ class ApiVehicleRepository with _CacheFallback implements VehicleRepository {
 
   @override
   Future<void> delete(int id) => write(() => _api.delete('/vehicles/$id'));
+}
+
+// ---------------------------------------------------------------- Permisos
+class ApiPermitRepository with _CacheFallback implements PermitRepository {
+  ApiPermitRepository(this._api, this.sync);
+  final ApiClient _api;
+  @override
+  final SyncStatus sync;
+
+  List<Permit> _list(dynamic json) => (json as List)
+      .map((j) => ApiMappers.permit(j as Map<String, dynamic>, _api.resolve))
+      .toList();
+
+  @override
+  Map<String, String> get evidenceHeaders => _api.authHeaders;
+
+  @override
+  Future<List<Permit>> mine() => write(() async => _list(await _api.get('/permits')));
+
+  /// Envía la foto del comprobante codificada en base64 dentro del JSON.
+  @override
+  Future<Permit> submit(PermitRequest r) => write(() async {
+        final file = AppPaths.photo(r.photoFile);
+        final bytes = await file.readAsBytes();
+        final json = await _api.post('/permits', {
+          'type': r.type.name,
+          if (r.vehicleId != null) 'vehicleId': r.vehicleId,
+          if (r.note != null && r.note!.trim().isNotEmpty) 'note': r.note!.trim(),
+          'evidence': base64Encode(bytes),
+          'evidenceMime': r.photoFile.toLowerCase().endsWith('.png') ? 'image/png' : 'image/jpeg',
+        });
+        return ApiMappers.permit(json as Map<String, dynamic>, _api.resolve);
+      });
+
+  @override
+  Future<List<Permit>> forReview(PermitStatus status) =>
+      write(() async => _list(await _api.get('/caa/permits', query: {'status': status.name})));
+
+  @override
+  Future<Permit> approve(int id, {String? note}) => write(() async => ApiMappers.permit(
+      await _api.post('/caa/permits/$id/approve', {if (note != null) 'note': note})
+          as Map<String, dynamic>,
+      _api.resolve));
+
+  @override
+  Future<Permit> reject(int id, String note) => write(() async => ApiMappers.permit(
+      await _api.post('/caa/permits/$id/reject', {'note': note}) as Map<String, dynamic>,
+      _api.resolve));
 }
 
 // ------------------------------------------------------------------ Avisos

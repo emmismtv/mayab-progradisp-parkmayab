@@ -9,10 +9,12 @@ import '../../core/constants.dart';
 import '../../core/sync_status.dart';
 import '../../core/theme.dart';
 import '../../domain/entities/parking_slot.dart';
+import '../../domain/entities/permit.dart';
 import '../controllers/parking_controller.dart';
 import '../controllers/shell_controller.dart';
 import '../routes.dart';
 import '../widgets/common.dart';
+import 'permits_screen.dart';
 
 /// Plano del piso: alas A y B a los lados del carril central.
 /// Mientras está visible, se actualiza cada 5 segundos desde el servidor,
@@ -87,12 +89,15 @@ class _AvailabilityScreenState extends State<AvailabilityScreen> {
           ),
           const Padding(
             padding: EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            child: Wrap(
+              spacing: 14,
+              runSpacing: 6,
               children: [
                 _LegendDot(AppColors.free, 'Libre'),
                 _LegendDot(AppColors.occupied, 'Ocupado'),
                 _LegendDot(AppColors.reserved, 'Apartado'),
+                _LegendDot(AppColors.accessible, 'Accesible', icon: Icons.accessible),
+                _LegendDot(AppColors.electric, 'Eléctrico', icon: Icons.bolt),
               ],
             ),
           ),
@@ -152,17 +157,19 @@ class _AvailabilityScreenState extends State<AvailabilityScreen> {
 }
 
 class _LegendDot extends StatelessWidget {
-  const _LegendDot(this.color, this.label);
+  const _LegendDot(this.color, this.label, {this.icon});
   final Color color;
   final String label;
+  final IconData? icon;
 
   @override
-  Widget build(BuildContext context) => Row(children: [
+  Widget build(BuildContext context) => Row(mainAxisSize: MainAxisSize.min, children: [
         Container(
-            width: 12,
-            height: 12,
-            decoration: BoxDecoration(
-                color: color, borderRadius: BorderRadius.circular(3))),
+          width: 16,
+          height: 16,
+          decoration: BoxDecoration(color: color, borderRadius: BorderRadius.circular(4)),
+          child: icon == null ? null : Icon(icon, size: 12, color: Colors.white),
+        ),
         const SizedBox(width: 6),
         Text(label, style: const TextStyle(fontSize: 13)),
       ]);
@@ -266,10 +273,79 @@ class _SlotTile extends StatelessWidget {
   final ParkingSlot slot;
   final bool enabled;
 
+  /// Cajón exclusivo sin permiso: explica qué falta y lleva a solicitarlo.
+  void _explainExclusive(BuildContext context) {
+    final c = context.read<ParkingController>();
+    final type = slot.accessible ? PermitType.accessible : PermitType.electric;
+    final pending = c.permits.any((p) => p.type == type && p.status == PermitStatus.pending);
+    final color = slot.accessible ? AppColors.accessible : AppColors.electric;
+    showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      backgroundColor: Colors.white,
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(24, 0, 24, 24),
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            CircleAvatar(
+              radius: 32,
+              backgroundColor: color,
+              child: Icon(slot.accessible ? Icons.accessible : Icons.bolt,
+                  color: Colors.white, size: 34),
+            ),
+            const SizedBox(height: 12),
+            Text('Cajón ${slot.code} exclusivo', style: AppText.slab(size: 20)),
+            const SizedBox(height: 8),
+            Text(
+              pending
+                  ? 'Tu solicitud está en revisión por CAA. Te avisaremos aquí en cuanto la aprueben.'
+                  : slot.accessible
+                      ? 'Este cajón es para personas con movilidad reducida. Necesitas un permiso aprobado por CAA.'
+                      : 'Este cajón es para vehículos eléctricos con permiso aprobado por CAA.',
+              textAlign: TextAlign.center,
+              style: const TextStyle(color: AppColors.grey),
+            ),
+            const SizedBox(height: 20),
+            if (!pending)
+              FilledButton.icon(
+                onPressed: () {
+                  Navigator.pop(ctx);
+                  Navigator.pushNamed(context, AppRoutes.permitForm,
+                      arguments: PermitFormArgs(type));
+                },
+                icon: const Icon(Icons.verified_user_outlined),
+                label: const Text('Solicitar permiso'),
+              )
+            else
+              OutlinedButton(
+                onPressed: () {
+                  Navigator.pop(ctx);
+                  Navigator.pushNamed(context, AppRoutes.permits);
+                },
+                child: const Text('Ver mis solicitudes'),
+              ),
+          ]),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    // Los exclusivos ya establecidos: azul (accesible) y verde (eléctrico).
+    final Color? kindColor = slot.accessible
+        ? AppColors.accessible
+        : slot.electric
+            ? AppColors.electric
+            : null;
+    final kindIcon = slot.accessible ? Icons.accessible : (slot.electric ? Icons.bolt : null);
+
     final (Color color, Color bg, IconData? icon) = switch (slot.status) {
-      SlotStatus.free => (AppColors.free, Colors.white, null),
+      SlotStatus.free => (
+          kindColor ?? AppColors.free,
+          kindColor?.withValues(alpha: 0.16) ?? Colors.white,
+          kindIcon
+        ),
       SlotStatus.occupied => (
           AppColors.occupied,
           AppColors.occupied.withValues(alpha: 0.12),
@@ -282,9 +358,7 @@ class _SlotTile extends StatelessWidget {
         ),
     };
     final tappable = enabled && slot.status == SlotStatus.free;
-    final shownIcon = slot.mine
-        ? Icons.star_rounded
-        : (icon ?? (slot.accessible ? Icons.accessible : null));
+    final shownIcon = slot.mine ? Icons.star_rounded : icon;
 
     return Container(
       height: 50,
@@ -293,15 +367,19 @@ class _SlotTile extends StatelessWidget {
         color: bg,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(10),
-          side: BorderSide(color: slot.mine ? AppColors.orange : color, width: slot.mine ? 3 : 1.5),
+          side: BorderSide(
+              color: slot.mine ? AppColors.orange : color, width: slot.mine ? 3 : 1.5),
         ),
         child: InkWell(
           borderRadius: BorderRadius.circular(10),
           onTap: tappable
               ? () {
                   HapticFeedback.lightImpact();
-                  Navigator.pushNamed(context, AppRoutes.reserve,
-                      arguments: slot);
+                  if (slot.exclusive && !context.read<ParkingController>().canUse(slot)) {
+                    _explainExclusive(context);
+                    return;
+                  }
+                  Navigator.pushNamed(context, AppRoutes.reserve, arguments: slot);
                 }
               : null,
           child: Row(
@@ -312,10 +390,7 @@ class _SlotTile extends StatelessWidget {
                 const SizedBox(width: 6),
               ],
               Text(slot.code,
-                  style: TextStyle(
-                      color: color,
-                      fontWeight: FontWeight.w800,
-                      fontSize: 15)),
+                  style: TextStyle(color: color, fontWeight: FontWeight.w800, fontSize: 15)),
             ],
           ),
         ),

@@ -34,7 +34,7 @@ class LocalCache {
             'wing': s.wing,
             'number': s.number,
             'status': s.status.index,
-            'accessible': s.accessible ? 1 : 0,
+            'kind': s.kind.index,
             'mine': s.mine ? 1 : 0,
           });
         }
@@ -51,7 +51,7 @@ class LocalCache {
                   wing: r['wing'] as String,
                   number: r['number'] as int,
                   status: SlotStatus.values[r['status'] as int],
-                  accessible: r['accessible'] == 1,
+                  kind: SlotKind.values[r['kind'] as int],
                   mine: r['mine'] == 1,
                 ))
             .toList();
@@ -74,7 +74,7 @@ class LocalCache {
         'slot_code': r.slotCode,
         'floor': r.floor,
         'wing': r.wing,
-        'accessible': r.accessible ? 1 : 0,
+        'slot_kind': r.slotKind.index,
         'vehicle_id': r.vehicleId,
         'plate': r.plate,
         'status': r.status.index,
@@ -98,7 +98,7 @@ class LocalCache {
         slotCode: r['slot_code'] as String,
         floor: r['floor'] as int,
         wing: r['wing'] as String,
-        accessible: r['accessible'] == 1,
+        slotKind: SlotKind.values[r['slot_kind'] as int],
         vehicleId: r['vehicle_id'] as int?,
         plate: r['plate'] as String,
         status: ReservationStatus.values[r['status'] as int],

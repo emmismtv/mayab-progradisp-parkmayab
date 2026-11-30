@@ -6,6 +6,7 @@ import '../domain/entities/vehicle.dart';
 import 'screens/activity_log_screen.dart';
 import 'screens/auth_screens.dart';
 import 'screens/detail_screen.dart';
+import 'screens/permits_screen.dart';
 import 'screens/reserve_screen.dart';
 import 'screens/scanner_screen.dart';
 import 'screens/settings_screen.dart';
@@ -25,6 +26,9 @@ class AppRoutes {
   static const settings = '/ajustes';
   static const vehicleForm = '/vehiculo';
   static const activityLog = '/bitacora';
+  static const permits = '/permisos';
+  static const permitForm = '/permiso';
+  static const caaPanel = '/caa';
 
   static Route<dynamic> onGenerateRoute(RouteSettings s) {
     final Widget page = switch (s.name) {
@@ -35,6 +39,9 @@ class AppRoutes {
       settings => const SettingsScreen(),
       vehicleForm => VehicleFormScreen(vehicle: s.arguments as Vehicle?),
       activityLog => const ActivityLogScreen(),
+      permits => const PermitsScreen(),
+      permitForm => PermitFormScreen(args: s.arguments as PermitFormArgs?),
+      caaPanel => const CaaPanelScreen(),
       _ => const AuthGate(),
     };
     return MaterialPageRoute(settings: s, builder: (_) => page);

@@ -26,6 +26,10 @@ class ApiClient {
 
   static const _timeout = Duration(seconds: 12);
 
+  /// Encabezado de sesión, p. ej. para descargar imágenes protegidas.
+  Map<String, String> get authHeaders =>
+      tokens.token == null ? const {} : {'Authorization': 'Bearer ${tokens.token}'};
+
   /// Convierte una ruta relativa del servidor (p. ej. /static/x.jpg) en URL completa.
   String? resolve(String? path) {
     if (path == null || path.isEmpty) return null;

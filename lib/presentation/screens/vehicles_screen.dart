@@ -5,10 +5,12 @@ import 'package:provider/provider.dart';
 
 import '../../core/errors.dart';
 import '../../core/theme.dart';
+import '../../domain/entities/permit.dart';
 import '../../domain/entities/vehicle.dart';
 import '../controllers/parking_controller.dart';
 import '../routes.dart';
 import '../widgets/common.dart';
+import 'permits_screen.dart';
 
 final _dateFmt = DateFormat('dd MMM yyyy', 'es');
 
@@ -293,6 +295,7 @@ class _VehicleFormScreenState extends State<VehicleFormScreen> {
                   color: _electric ? AppColors.orange : AppColors.grey),
               title: const Text('Vehículo eléctrico'),
             )),
+            if (_electric) Pad(_ElectricPermitCard(vehicle: widget.vehicle)),
             const SectionTag('Seguro'),
             Pad(SoftCard(
               onTap: _pickDate,
@@ -335,6 +338,58 @@ class _VehicleFormScreenState extends State<VehicleFormScreen> {
           ],
         ),
       ),
+    );
+  }
+}
+
+/// Estado de la validación de CAA para usar cajones verdes con este vehículo.
+class _ElectricPermitCard extends StatelessWidget {
+  const _ElectricPermitCard({required this.vehicle});
+  final Vehicle? vehicle;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.watch<ParkingController>();
+    final saved = vehicle != null && vehicle!.isElectric;
+    final permit = saved ? c.permitFor(PermitType.electric, vehicleId: vehicle!.id) : null;
+
+    final (String text, Color color) = !saved
+        ? ('Guarda el vehículo y luego solicita a CAA la validación para usar los cajones verdes.',
+            AppColors.grey)
+        : permit == null
+            ? ('Sin validar: solicita a CAA el permiso para usar los cajones verdes.', AppColors.grey)
+            : switch (permit.status) {
+                PermitStatus.approved => ('Validado por CAA: puedes usar los cajones verdes.', AppColors.free),
+                PermitStatus.pending => ('Validación en revisión por CAA.', AppColors.reserved),
+                PermitStatus.rejected => ('CAA rechazó la validación: ${permit.reviewNote ?? ''}', AppColors.occupied),
+              };
+    final canRequest = saved && (permit == null || permit.status == PermitStatus.rejected);
+
+    return Container(
+      margin: const EdgeInsets.only(top: 4),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: AppColors.electric.withValues(alpha: 0.08),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: AppColors.electric.withValues(alpha: 0.4)),
+      ),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          const Icon(Icons.bolt, color: AppColors.electric),
+          const SizedBox(width: 8),
+          Expanded(child: Text(text, style: TextStyle(color: color, fontWeight: FontWeight.w600))),
+        ]),
+        if (canRequest) ...[
+          const SizedBox(height: 10),
+          OutlinedButton.icon(
+            style: OutlinedButton.styleFrom(foregroundColor: AppColors.electric),
+            onPressed: () => Navigator.pushNamed(context, AppRoutes.permitForm,
+                arguments: PermitFormArgs(PermitType.electric, vehicleId: vehicle!.id)),
+            icon: const Icon(Icons.verified_user_outlined),
+            label: const Text('Solicitar validación a CAA'),
+          ),
+        ],
+      ]),
     );
   }
 }

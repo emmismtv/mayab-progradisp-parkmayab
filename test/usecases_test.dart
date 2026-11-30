@@ -4,6 +4,7 @@ import 'package:parkmayab/core/errors.dart';
 import 'package:parkmayab/domain/entities/announcement.dart';
 import 'package:parkmayab/domain/entities/geo_point.dart';
 import 'package:parkmayab/domain/entities/parking_slot.dart';
+import 'package:parkmayab/domain/entities/permit.dart';
 import 'package:parkmayab/domain/entities/reservation.dart';
 import 'package:parkmayab/domain/entities/vehicle.dart';
 import 'package:parkmayab/domain/repositories/repositories.dart';
@@ -115,7 +116,41 @@ Vehicle car({int id = 7, int daysOfInsurance = 30, int year = 2021, String plate
 
 const freeSlot = ParkingSlot(id: 3, floor: 1, wing: 'A', number: 3, status: SlotStatus.free);
 const accessibleSlot =
-    ParkingSlot(id: 1, floor: 1, wing: 'A', number: 1, status: SlotStatus.free, accessible: true);
+    ParkingSlot(id: 1, floor: 1, wing: 'A', number: 1, status: SlotStatus.free, kind: SlotKind.accessible);
+const electricSlot =
+    ParkingSlot(id: 9, floor: 1, wing: 'A', number: 9, status: SlotStatus.free, kind: SlotKind.electric);
+
+Permit permit(PermitType type, PermitStatus status, {int? vehicleId}) => Permit(
+      id: 1,
+      type: type,
+      status: status,
+      vehicleId: vehicleId,
+      studentName: 'Alumno',
+      studentId: '00123',
+      studentEmail: 'alumno@anahuac.mx',
+      evidenceUrl: 'https://x/evidence',
+      createdAt: DateTime.now(),
+    );
+
+class FakePermits implements PermitRepository {
+  final submitted = <PermitRequest>[];
+  @override
+  Future<Permit> submit(PermitRequest r) async {
+    submitted.add(r);
+    return permit(r.type, PermitStatus.pending, vehicleId: r.vehicleId);
+  }
+
+  @override
+  Future<List<Permit>> mine() async => const [];
+  @override
+  Future<List<Permit>> forReview(PermitStatus status) async => const [];
+  @override
+  Future<Permit> approve(int id, {String? note}) async => throw UnimplementedError();
+  @override
+  Future<Permit> reject(int id, String note) async => throw UnimplementedError();
+  @override
+  Map<String, String> get evidenceHeaders => const {};
+}
 const campus = GeoPoint(21.111, -89.6128);
 
 void main() {
@@ -128,7 +163,7 @@ void main() {
   Future<Reservation> reserve(ReserveSlot useCase,
           {ParkingSlot slot = freeSlot,
           Vehicle? vehicle,
-          bool accessible = false,
+          List<Permit> permits = const [],
           bool demo = false,
           int hours = 2,
           String? photo}) =>
@@ -136,7 +171,7 @@ void main() {
         slot: slot,
         vehicle: vehicle,
         estimatedHours: hours,
-        needsAccessible: accessible,
+        permits: permits,
         campus: campus,
         radiusMeters: 2000,
         demo: demo,
@@ -158,11 +193,44 @@ void main() {
           throwsA(isA<AppException>()));
     });
 
-    test('RN-07: el cajón accesible requiere marcarlo', () async {
+    test('RN-07: el cajón azul requiere permiso de movilidad reducida aprobado', () async {
       await expectLater(reserve(reserveWith(100), slot: accessibleSlot, vehicle: car()),
           throwsA(isA<AppException>()));
+      await expectLater(
+          reserve(reserveWith(100),
+              slot: accessibleSlot,
+              vehicle: car(),
+              permits: [permit(PermitType.accessible, PermitStatus.pending)]),
+          throwsA(isA<AppException>()));
       final r = await reserve(reserveWith(100),
-          slot: accessibleSlot, vehicle: car(), accessible: true);
+          slot: accessibleSlot,
+          vehicle: car(),
+          permits: [permit(PermitType.accessible, PermitStatus.approved)]);
+      expect(r.status, ReservationStatus.active);
+    });
+
+    test('RN-13: el cajón verde requiere eléctrico con permiso aprobado de ese vehículo', () async {
+      final ev = Vehicle(
+          id: 5,
+          plate: 'EV-1234',
+          brand: 'BYD',
+          model: 'Dolphin',
+          color: 'Blanco',
+          year: 2024,
+          isElectric: true,
+          insuranceExpires: DateTime.now().add(const Duration(days: 60)));
+      await expectLater(reserve(reserveWith(100), slot: electricSlot, vehicle: car()),
+          throwsA(isA<AppException>()));
+      await expectLater(
+          reserve(reserveWith(100),
+              slot: electricSlot,
+              vehicle: ev,
+              permits: [permit(PermitType.electric, PermitStatus.approved, vehicleId: 99)]),
+          throwsA(isA<AppException>()));
+      final r = await reserve(reserveWith(100),
+          slot: electricSlot,
+          vehicle: ev,
+          permits: [permit(PermitType.electric, PermitStatus.approved, vehicleId: 5)]);
       expect(r.status, ReservationStatus.active);
     });
 
@@ -219,6 +287,29 @@ void main() {
       final r = await ValidateGateQr(reservations, log)(active, AppConstants.gateQrPayload);
       expect(r.status, ReservationStatus.used);
       expect(reservations.checkIns, [9]);
+    });
+  });
+
+  group('RequestPermit', () {
+    test('exige foto y, para eléctrico, un vehículo eléctrico', () async {
+      final permits = FakePermits();
+      final request = RequestPermit(permits, log);
+      await expectLater(request(type: PermitType.accessible, photoFile: null),
+          throwsA(isA<AppException>()));
+      await expectLater(request(type: PermitType.electric, photoFile: 'doc.jpg', vehicle: car()),
+          throwsA(isA<AppException>()));
+      final p = await request(type: PermitType.accessible, photoFile: 'doc.jpg');
+      expect(p.status, PermitStatus.pending);
+      expect(permits.submitted.single.photoFile, 'doc.jpg');
+    });
+
+    test('RN-14: no duplica una solicitud pendiente', () {
+      expect(
+          RequestPermit(FakePermits(), log)(
+              type: PermitType.accessible,
+              photoFile: 'doc.jpg',
+              existing: [permit(PermitType.accessible, PermitStatus.pending)]),
+          throwsA(isA<AppException>()));
     });
   });
 

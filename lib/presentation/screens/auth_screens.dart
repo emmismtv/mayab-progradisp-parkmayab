@@ -90,7 +90,7 @@ class _LoginScreenState extends State<LoginScreen> {
     FocusScope.of(context).unfocus();
     setState(() => _busy = true);
     try {
-      await context.read<AuthController>().login(_email.text, _password.text);
+      await context.read<AuthController>().login(institutionalEmail(_email.text), _password.text);
       HapticFeedback.mediumImpact();
     } on AppException catch (e) {
       if (mounted) showSnack(context, e.message, error: true);
@@ -133,18 +133,7 @@ class _LoginScreenState extends State<LoginScreen> {
                   children: [
                     Text('Inicia sesión', style: AppText.slab(size: 22)),
                     const SizedBox(height: 20),
-                    TextFormField(
-                      controller: _email,
-                      keyboardType: TextInputType.emailAddress,
-                      autofillHints: const [AutofillHints.email],
-                      textInputAction: TextInputAction.next,
-                      decoration: const InputDecoration(
-                          labelText: 'Correo institucional',
-                          prefixIcon: Icon(Icons.alternate_email)),
-                      validator: (v) => (v == null || !v.contains('@'))
-                          ? 'Escribe tu correo @anahuac.mx'
-                          : null,
-                    ),
+                    InstitutionalEmailField(controller: _email),
                     const SizedBox(height: 14),
                     TextFormField(
                       controller: _password,
@@ -186,7 +175,7 @@ class _LoginScreenState extends State<LoginScreen> {
           const Padding(
             padding: EdgeInsets.symmetric(horizontal: 24),
             child: Text(
-              'Cuenta de prueba: demo@anahuac.mx · ParkMayab2026',
+              'Cuenta de prueba: usuario demo · contraseña ParkMayab2026',
               textAlign: TextAlign.center,
               style: TextStyle(color: AppColors.grey, fontSize: 13),
             ),
@@ -235,7 +224,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
       await context.read<AuthController>().register(RegisterRequest(
             name: _name.text,
             studentId: _studentId.text,
-            email: _email.text,
+            email: institutionalEmail(_email.text),
             password: _password.text,
           ));
       if (mounted) Navigator.popUntil(context, (r) => r.isFirst);
@@ -282,17 +271,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
                   (v == null || v.length < 5) ? 'La matrícula tiene al menos 5 dígitos' : null,
             ),
             const SizedBox(height: 14),
-            TextFormField(
-              controller: _email,
-              keyboardType: TextInputType.emailAddress,
-              decoration: const InputDecoration(
-                  labelText: 'Correo institucional',
-                  hintText: 'nombre@anahuac.mx',
-                  prefixIcon: Icon(Icons.alternate_email)),
-              validator: (v) => (v == null || !v.trim().toLowerCase().endsWith('@anahuac.mx'))
-                  ? 'Usa tu correo @anahuac.mx'
-                  : null,
-            ),
+            InstitutionalEmailField(controller: _email),
             const SizedBox(height: 14),
             TextFormField(
               controller: _password,
@@ -332,6 +311,52 @@ class _RegisterScreenState extends State<RegisterScreen> {
           ],
         ),
       ),
+    );
+  }
+}
+
+// ------------------------------------------------------ Correo institucional
+const _domain = '@anahuac.mx';
+
+/// Arma el correo completo a partir del usuario que escribió el alumno.
+String institutionalEmail(String user) => '${user.trim().toLowerCase()}$_domain';
+
+/// Campo de correo donde el alumno escribe solo su usuario; el dominio
+/// @anahuac.mx ya viene fijo. Si escribe la @ o el dominio, el error aparece
+/// de inmediato (sin esperar a presionar el botón).
+class InstitutionalEmailField extends StatelessWidget {
+  const InstitutionalEmailField({super.key, required this.controller});
+  final TextEditingController controller;
+
+  static final _valid = RegExp(r'^[a-zA-Z0-9._-]+$');
+
+  static String? validate(String? v) {
+    final user = (v ?? '').trim();
+    if (user.isEmpty) return 'Escribe tu usuario institucional';
+    if (user.contains('@') || user.toLowerCase().contains('anahuac')) {
+      return 'Escribe solo tu usuario: el @anahuac.mx ya está incluido';
+    }
+    if (!_valid.hasMatch(user)) return 'Usa solo letras, números, punto o guion';
+    return null;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return TextFormField(
+      controller: controller,
+      keyboardType: TextInputType.emailAddress,
+      autocorrect: false,
+      textInputAction: TextInputAction.next,
+      autovalidateMode: AutovalidateMode.onUserInteraction,
+      decoration: const InputDecoration(
+        labelText: 'Correo institucional',
+        hintText: 'tu.usuario',
+        prefixIcon: Icon(Icons.alternate_email),
+        suffixText: _domain,
+        suffixStyle: TextStyle(fontWeight: FontWeight.w600, color: AppColors.ink),
+        errorMaxLines: 2,
+      ),
+      validator: validate,
     );
   }
 }

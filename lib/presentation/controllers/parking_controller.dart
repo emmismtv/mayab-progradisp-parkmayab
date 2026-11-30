@@ -4,6 +4,7 @@ import '../../core/errors.dart';
 import '../../domain/entities/announcement.dart';
 import '../../domain/entities/app_settings.dart';
 import '../../domain/entities/parking_slot.dart';
+import '../../domain/entities/permit.dart';
 import '../../domain/entities/reservation.dart';
 import '../../domain/entities/vehicle.dart';
 import '../../domain/repositories/repositories.dart';
@@ -19,6 +20,7 @@ class ParkingController extends ChangeNotifier {
     required this.reservationRepo,
     required this.vehicleRepo,
     required this.announcementRepo,
+    required this.permitRepo,
     required this.activityLog,
     required this.location,
     required this.checkGeofence,
@@ -26,6 +28,7 @@ class ParkingController extends ChangeNotifier {
     required this.validateGateQr,
     required this.closeReservation,
     required this.saveVehicleUseCase,
+    required this.requestPermitUseCase,
   });
 
   final SettingsRepository settingsRepo;
@@ -33,6 +36,7 @@ class ParkingController extends ChangeNotifier {
   final ReservationRepository reservationRepo;
   final VehicleRepository vehicleRepo;
   final AnnouncementRepository announcementRepo;
+  final PermitRepository permitRepo;
   final ActivityLog activityLog;
   final LocationService location;
   final CheckGeofence checkGeofence;
@@ -40,6 +44,7 @@ class ParkingController extends ChangeNotifier {
   final ValidateGateQr validateGateQr;
   final CloseReservation closeReservation;
   final SaveVehicle saveVehicleUseCase;
+  final RequestPermit requestPermitUseCase;
 
   AppSettings settings = AppSettings.defaults();
   GeofenceResult? geofence;
@@ -48,6 +53,8 @@ class ParkingController extends ChangeNotifier {
   Reservation? current;
   List<Vehicle> vehicles = const [];
   List<Announcement> announcements = const [];
+  List<Permit> permits = const [];
+  Future<List<Permit>> permitsFuture = Future.value(const []);
 
   /// Rango del filtro del historial (null = todo).
   DateTimeRange? historyRange;
@@ -73,6 +80,7 @@ class ParkingController extends ChangeNotifier {
       refreshReservation(),
       loadVehicles(),
       loadAnnouncements(),
+      loadPermits(),
     ].map((f) => f.catchError((_) {})));
     await refreshLocation();
   }
@@ -81,6 +89,8 @@ class ParkingController extends ChangeNotifier {
   void reset() {
     current = null;
     vehicles = const [];
+    permits = const [];
+    permitsFuture = Future.value(const []);
     historyRange = null;
     historyFuture = Future.value(const []);
     _floorFutures.clear();
@@ -94,6 +104,7 @@ class ParkingController extends ChangeNotifier {
       refreshReservation(),
       loadVehicles(),
       loadAnnouncements(),
+      loadPermits(),
       refreshLocation(),
     ].map((f) => f.catchError((_) {})));
   }
@@ -168,7 +179,6 @@ class ParkingController extends ChangeNotifier {
     required ParkingSlot slot,
     required Vehicle? vehicle,
     required int estimatedHours,
-    required bool needsAccessible,
     String? note,
     String? photoFile,
   }) async {
@@ -176,7 +186,7 @@ class ParkingController extends ChangeNotifier {
       slot: slot,
       vehicle: vehicle,
       estimatedHours: estimatedHours,
-      needsAccessible: needsAccessible,
+      permits: permits,
       campus: settings.campus,
       radiusMeters: settings.radiusMeters,
       demo: settings.demoMode,
@@ -227,6 +237,52 @@ class ParkingController extends ChangeNotifier {
     await vehicleRepo.delete(v.id);
     await activityLog.add('vehículo', 'Borraste el vehículo ${v.plate}.');
     await loadVehicles();
+  }
+
+  // -------------------------------------------------------------- permisos
+  Future<void> loadPermits() async {
+    permitsFuture = permitRepo.mine();
+    notifyListeners();
+    try {
+      permits = await permitsFuture;
+    } on AppException {
+      // Se conserva lo último conocido.
+    }
+    notifyListeners();
+  }
+
+  /// Estado del permiso para un tipo (y vehículo): null si nunca lo pidió.
+  Permit? permitFor(PermitType type, {int? vehicleId}) {
+    final list = permits.where((p) =>
+        p.type == type && (type == PermitType.accessible || p.vehicleId == vehicleId));
+    if (list.isEmpty) return null;
+    // Prioridad: aprobado > pendiente > rechazado (más reciente).
+    for (final status in [PermitStatus.approved, PermitStatus.pending, PermitStatus.rejected]) {
+      final match = list.where((p) => p.status == status);
+      if (match.isNotEmpty) return match.first;
+    }
+    return list.first;
+  }
+
+  bool canUse(ParkingSlot slot) {
+    if (slot.accessible) return hasApprovedPermit(permits, PermitType.accessible);
+    if (slot.electric) {
+      return vehicles.any((v) =>
+          v.isElectric && hasApprovedPermit(permits, PermitType.electric, vehicleId: v.id));
+    }
+    return true;
+  }
+
+  Future<Permit> requestPermit({
+    required PermitType type,
+    required String? photoFile,
+    Vehicle? vehicle,
+    String? note,
+  }) async {
+    final p = await requestPermitUseCase(
+        type: type, photoFile: photoFile, vehicle: vehicle, note: note, existing: permits);
+    await loadPermits();
+    return p;
   }
 
   // ---------------------------------------------------------------- avisos

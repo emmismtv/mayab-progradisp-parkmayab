@@ -1,40 +1,27 @@
-import 'package:flutter/foundation.dart';
-import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
-import 'package:google_maps_flutter/google_maps_flutter.dart';
 import 'package:intl/intl.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/theme.dart';
+import '../../domain/entities/parking_slot.dart';
 import '../../domain/entities/reservation.dart';
 import '../widgets/common.dart';
 
-/// Detalle de una visita: imagen (Hero), datos, mapa interactivo y botón
-/// para abrir Google Maps con las coordenadas guardadas.
+/// Detalle de una visita: imagen (Hero), ubicación del cajón en grande
+/// (piso, ala y cajón), datos de la visita y la nota del vehículo.
 class DetailScreen extends StatelessWidget {
   const DetailScreen({super.key, required this.reservation});
   final Reservation reservation;
 
-  Future<void> _openMaps(BuildContext context) async {
-    final r = reservation;
-    final uri = Uri.parse(
-        'https://www.google.com/maps/search/?api=1&query=${r.lat},${r.lng}');
-    try {
-      final ok = await launchUrl(uri, mode: LaunchMode.externalApplication);
-      if (!ok && context.mounted) {
-        showSnack(context, 'No se pudo abrir Google Maps.', error: true);
-      }
-    } catch (_) {
-      if (context.mounted) {
-        showSnack(context, 'No se pudo abrir Google Maps.', error: true);
-      }
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
     final r = reservation;
-    final point = LatLng(r.lat, r.lng);
+    final date = DateFormat('dd MMM yyyy', 'es');
+    final time = DateFormat('HH:mm');
+    final kindColor = switch (r.slotKind) {
+      SlotKind.accessible => AppColors.accessible,
+      SlotKind.electric => AppColors.electric,
+      SlotKind.regular => AppColors.orange,
+    };
 
     return Scaffold(
       appBar: brandAppBar(context, title: 'Detalle de visita', dark: true),
@@ -44,75 +31,96 @@ class DetailScreen extends StatelessWidget {
           ReservationImage(
             reservation: r,
             width: double.infinity,
-            height: 260,
+            height: 240,
             borderRadius: BorderRadius.zero,
           ),
           const SizedBox(height: 16),
-          Pad(Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Expanded(
-                child: Text('Cajón ${r.slotCode}',
-                    style: AppText.slab(size: 24)),
-              ),
-              StatusLabel(r.status),
-            ],
-          )),
+          Pad(Row(children: [
+            Expanded(child: Text('Tu lugar', style: AppText.slab(size: 22))),
+            StatusLabel(r.status),
+          ])),
           const SizedBox(height: 14),
+          // Ubicación del cajón en grande.
+          Pad(Row(children: [
+            Expanded(child: _BigTile(label: 'PISO', value: '${r.floor}', color: kindColor)),
+            const SizedBox(width: 10),
+            Expanded(child: _BigTile(label: 'ALA', value: r.wing, color: kindColor)),
+            const SizedBox(width: 10),
+            Expanded(
+              flex: 2,
+              child: _BigTile(label: 'CAJÓN', value: r.slotCode, color: kindColor, filled: true),
+            ),
+          ])),
+          if (r.slotKind != SlotKind.regular) ...[
+            const SizedBox(height: 10),
+            Pad(Row(children: [
+              Icon(r.slotKind == SlotKind.accessible ? Icons.accessible : Icons.bolt,
+                  color: kindColor),
+              const SizedBox(width: 6),
+              Text(
+                r.slotKind == SlotKind.accessible
+                    ? 'Cajón accesible (movilidad reducida)'
+                    : 'Cajón para vehículos eléctricos',
+                style: TextStyle(color: kindColor, fontWeight: FontWeight.w700),
+              ),
+            ])),
+          ],
+          const SectionTag('Visita'),
           Pad(Wrap(spacing: 8, runSpacing: 8, children: [
-            InfoChip(Icons.calendar_today_outlined,
-                DateFormat('dd MMM yyyy', 'es').format(r.createdAt)),
-            InfoChip(Icons.schedule, DateFormat('HH:mm').format(r.createdAt)),
-            InfoChip(Icons.layers_outlined, 'Piso ${r.floor}'),
-            InfoChip(Icons.signpost_outlined, 'Ala ${r.wing}'),
-            InfoChip(Icons.timer_outlined,
-                'Vence ${DateFormat('HH:mm').format(r.expiresAt)}'),
+            InfoChip(Icons.calendar_today_outlined, date.format(r.createdAt)),
+            InfoChip(Icons.schedule, 'Apartado ${time.format(r.createdAt)}'),
+            if (r.checkedInAt != null)
+              InfoChip(Icons.login, 'Entrada ${time.format(r.checkedInAt!)}'),
+            if (r.checkedOutAt != null)
+              InfoChip(Icons.logout, 'Salida ${time.format(r.checkedOutAt!)}'),
+            InfoChip(Icons.directions_car_outlined, r.plate),
+            InfoChip(Icons.hourglass_bottom, '${r.estimatedHours} h estimadas'),
           ])),
           const SectionTag('Nota del vehículo'),
           Pad(Text(r.note ?? 'Sin nota.',
               style: TextStyle(
-                  fontSize: 15,
-                  color: r.note == null ? AppColors.grey : AppColors.ink))),
-          const SectionTag('Ubicación al apartar'),
-          Pad(ClipRRect(
-            borderRadius: BorderRadius.circular(18),
-            child: SizedBox(
-              height: 230,
-              child: GoogleMap(
-                initialCameraPosition: CameraPosition(target: point, zoom: 16),
-                zoomControlsEnabled: false,
-                markers: {
-                  Marker(
-                    markerId: const MarkerId('reserva'),
-                    position: point,
-                    infoWindow: InfoWindow(title: 'Cajón ${r.slotCode}'),
-                    icon: BitmapDescriptor.defaultMarkerWithHue(
-                        BitmapDescriptor.hueOrange),
-                  ),
-                },
-                // Permite mover el mapa dentro de un ListView.
-                gestureRecognizers: {
-                  Factory<OneSequenceGestureRecognizer>(
-                      () => EagerGestureRecognizer()),
-                },
-              ),
-            ),
-          )),
-          const SizedBox(height: 8),
-          Pad(Row(children: [
-            const Icon(Icons.gps_fixed, size: 16, color: AppColors.grey),
-            const SizedBox(width: 6),
-            Text('${r.lat.toStringAsFixed(5)}, ${r.lng.toStringAsFixed(5)}',
-                style: const TextStyle(color: AppColors.grey)),
-          ])),
-          const SizedBox(height: 16),
-          Pad(FilledButton.icon(
-            onPressed: () => _openMaps(context),
-            icon: const Icon(Icons.map_outlined),
-            label: const Text('Abrir en Google Maps'),
-          )),
+                  fontSize: 16, color: r.note == null ? AppColors.grey : AppColors.ink))),
         ],
       ),
+    );
+  }
+}
+
+class _BigTile extends StatelessWidget {
+  const _BigTile({
+    required this.label,
+    required this.value,
+    required this.color,
+    this.filled = false,
+  });
+  final String label;
+  final String value;
+  final Color color;
+  final bool filled;
+
+  @override
+  Widget build(BuildContext context) {
+    final fg = filled ? Colors.white : AppColors.ink;
+    return Container(
+      padding: const EdgeInsets.symmetric(vertical: 18, horizontal: 12),
+      decoration: BoxDecoration(
+        color: filled ? color : AppColors.surface,
+        borderRadius: BorderRadius.circular(18),
+      ),
+      child: Column(children: [
+        Text(label,
+            style: TextStyle(
+                color: filled ? Colors.white70 : AppColors.grey,
+                letterSpacing: 2,
+                fontWeight: FontWeight.w700,
+                fontSize: 12)),
+        const SizedBox(height: 4),
+        FittedBox(
+          fit: BoxFit.scaleDown,
+          child: Text(value,
+              style: AppText.slab(size: 44, color: fg, weight: FontWeight.w800)),
+        ),
+      ]),
     );
   }
 }

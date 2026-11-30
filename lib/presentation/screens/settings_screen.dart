@@ -77,12 +77,8 @@ class SettingsScreen extends StatelessWidget {
                   color: context.watch<SyncStatus>().offline ? AppColors.occupied : AppColors.free),
               const SizedBox(width: 12),
               Expanded(
-                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Text(context.watch<SyncStatus>().offline ? 'Sin conexión' : 'Conectado',
-                      style: const TextStyle(fontWeight: FontWeight.w600)),
-                  const Text(AppConstants.apiBaseUrl,
-                      style: TextStyle(color: AppColors.grey, fontSize: 12)),
-                ]),
+                child: Text(context.watch<SyncStatus>().offline ? 'Sin conexión' : 'Conectado',
+                    style: const TextStyle(fontWeight: FontWeight.w600)),
               ),
             ]),
           )),

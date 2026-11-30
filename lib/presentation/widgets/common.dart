@@ -158,6 +158,9 @@ class AppDrawer extends StatelessWidget {
                 const Divider(height: 24),
                 route(Icons.qr_code_scanner, 'Escanear QR de la pluma',
                     AppRoutes.scanner),
+                route(Icons.verified_user_outlined, 'Permisos CAA', AppRoutes.permits),
+                if (profile?.isCaa ?? false)
+                  route(Icons.admin_panel_settings_outlined, 'Panel CAA', AppRoutes.caaPanel),
                 route(Icons.receipt_long_outlined, 'Bitácora', AppRoutes.activityLog),
                 route(Icons.settings_outlined, 'Ajustes', AppRoutes.settings),
                 ListTile(

@@ -1,5 +1,6 @@
 import '../../domain/entities/announcement.dart';
 import '../../domain/entities/parking_slot.dart';
+import '../../domain/entities/permit.dart';
 import '../../domain/entities/reservation.dart';
 import '../../domain/entities/user_profile.dart';
 import '../../domain/entities/vehicle.dart';
@@ -20,6 +21,7 @@ class ApiMappers {
         name: j['name'] as String,
         studentId: j['studentId'] as String,
         email: j['email'] as String,
+        role: j['role'] as String? ?? 'student',
       );
 
   static SlotStatus _slotStatus(String s) => switch (s) {
@@ -34,9 +36,37 @@ class ApiMappers {
         wing: j['wing'] as String,
         number: j['number'] as int,
         status: _slotStatus(j['status'] as String),
-        accessible: j['accessible'] as bool? ?? false,
+        kind: slotKind(j['kind'] as String?),
         mine: j['mine'] as bool? ?? false,
       );
+
+  static SlotKind slotKind(String? s) => switch (s) {
+        'accessible' => SlotKind.accessible,
+        'electric' => SlotKind.electric,
+        _ => SlotKind.regular,
+      };
+
+  static Permit permit(Map<String, dynamic> j, String? Function(String?) resolve) {
+    final vehicle = j['vehicle'] as Map<String, dynamic>?;
+    final student = j['student'] as Map<String, dynamic>;
+    return Permit(
+      id: j['id'] as int,
+      type: PermitType.values.byName(j['type'] as String),
+      status: PermitStatus.values.byName(j['status'] as String),
+      vehicleId: j['vehicleId'] as int?,
+      vehiclePlate: vehicle?['plate'] as String?,
+      vehicleLabel: vehicle == null ? null : '${vehicle['brand']} ${vehicle['model']} · ${vehicle['plate']}',
+      note: j['note'] as String?,
+      reviewNote: j['reviewNote'] as String?,
+      reviewerName: j['reviewerName'] as String?,
+      studentName: student['name'] as String,
+      studentId: student['studentId'] as String,
+      studentEmail: student['email'] as String,
+      evidenceUrl: resolve(j['evidenceUrl'] as String)!,
+      createdAt: _date(j['createdAt']),
+      reviewedAt: _dateOrNull(j['reviewedAt']),
+    );
+  }
 
   static FloorSummary summary(Map<String, dynamic> j) =>
       FloorSummary(floor: j['floor'] as int, free: j['free'] as int, total: j['total'] as int);
@@ -47,7 +77,7 @@ class ApiMappers {
         slotCode: j['slotCode'] as String,
         floor: j['floor'] as int,
         wing: j['wing'] as String,
-        accessible: j['accessible'] as bool? ?? false,
+        slotKind: slotKind(j['slotKind'] as String?),
         vehicleId: j['vehicleId'] as int?,
         plate: j['plate'] as String,
         status: ReservationStatus.values.byName(j['status'] as String),
@@ -69,7 +99,6 @@ class ApiMappers {
         'lat': r.lat,
         'lng': r.lng,
         'estimatedHours': r.estimatedHours,
-        'needsAccessible': r.needsAccessible,
         if (r.note != null && r.note!.trim().isNotEmpty) 'note': r.note!.trim(),
         'demo': r.demo,
       };

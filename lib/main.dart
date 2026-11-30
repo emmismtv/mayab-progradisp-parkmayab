@@ -17,6 +17,7 @@ import 'domain/repositories/repositories.dart';
 import 'domain/repositories/services.dart';
 import 'domain/usecases/usecases.dart';
 import 'presentation/controllers/auth_controller.dart';
+import 'presentation/controllers/caa_controller.dart';
 import 'presentation/controllers/parking_controller.dart';
 import 'presentation/controllers/shell_controller.dart';
 import 'presentation/routes.dart';
@@ -36,6 +37,7 @@ Future<void> main() async {
 
   final reservations = ApiReservationRepository(api, cache, sync);
   final vehicles = ApiVehicleRepository(api, cache, sync);
+  final permits = ApiPermitRepository(api, sync);
   final location = GeolocatorLocationService();
   final geofence = CheckGeofence(location);
 
@@ -46,6 +48,7 @@ Future<void> main() async {
     reservationRepo: reservations,
     vehicleRepo: vehicles,
     announcementRepo: ApiAnnouncementRepository(api, sync),
+    permitRepo: permits,
     activityLog: activityLog,
     location: location,
     checkGeofence: geofence,
@@ -53,7 +56,9 @@ Future<void> main() async {
     validateGateQr: ValidateGateQr(reservations, activityLog),
     closeReservation: CloseReservation(reservations, activityLog),
     saveVehicleUseCase: SaveVehicle(vehicles, activityLog),
+    requestPermitUseCase: RequestPermit(permits, activityLog),
   );
+  final caa = CaaController(permits, activityLog);
 
   // Si el servidor rechaza el token, se regresa al login.
   api.onUnauthorized = () {
@@ -67,6 +72,7 @@ Future<void> main() async {
       ChangeNotifierProvider.value(value: sync),
       ChangeNotifierProvider.value(value: auth),
       ChangeNotifierProvider.value(value: parking),
+      ChangeNotifierProvider.value(value: caa),
       ChangeNotifierProvider(create: (_) => ShellController()),
       Provider<ActivityLog>.value(value: activityLog),
       Provider<MediaService>(create: (_) => ImagePickerMediaService()),
