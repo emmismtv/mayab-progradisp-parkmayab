@@ -8,6 +8,8 @@ import 'package:provider/provider.dart';
 import '../../core/app_paths.dart';
 import '../../core/theme.dart';
 import '../../domain/entities/reservation.dart';
+import '../../domain/entities/user_profile.dart';
+import '../controllers/auth_controller.dart';
 import '../controllers/parking_controller.dart';
 import '../controllers/shell_controller.dart';
 import '../routes.dart';
@@ -21,6 +23,17 @@ void goToTab(BuildContext context, int tab, {int? floor}) {
   final shell = context.read<ShellController>();
   Navigator.of(context).popUntil((r) => r.isFirst);
   shell.go(tab, floor: floor);
+}
+
+/// Cierra la sesión y regresa al login.
+Future<void> signOut(BuildContext context) async {
+  final auth = context.read<AuthController>();
+  final parking = context.read<ParkingController>();
+  final shell = context.read<ShellController>();
+  Navigator.of(context).popUntil((r) => r.isFirst);
+  await auth.logout();
+  parking.reset();
+  shell.go(Tabs.home);
 }
 
 /// AppBar institucional: marca + título + avatar del alumno.
@@ -85,7 +98,7 @@ class AppDrawer extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final profile = context.watch<ParkingController>().profile;
+    final profile = context.watch<AuthController>().user;
     final current = context.watch<ShellController>().index;
 
     Widget tab(IconData icon, String label, int index) => ListTile(
@@ -125,9 +138,9 @@ class AppDrawer extends StatelessWidget {
               children: [
                 const ProfileAvatar(radius: 32, bordered: true),
                 const SizedBox(height: 12),
-                Text(profile.name,
+                Text(profile?.name ?? '',
                     style: AppText.slab(size: 18, color: Colors.white)),
-                Text(profile.email,
+                Text(profile?.email ?? '',
                     style: const TextStyle(color: Colors.white70)),
               ],
             ),
@@ -140,11 +153,27 @@ class AppDrawer extends StatelessWidget {
                 tab(Icons.local_parking, 'Lugares', Tabs.spots),
                 tab(Icons.confirmation_number_outlined, 'Mi pase', Tabs.pass),
                 tab(Icons.history, 'Historial', Tabs.history),
+                tab(Icons.directions_car_outlined, 'Mis vehículos', Tabs.vehicles),
                 tab(Icons.person_outline, 'Perfil', Tabs.profile),
                 const Divider(height: 24),
                 route(Icons.qr_code_scanner, 'Escanear QR de la pluma',
                     AppRoutes.scanner),
+                route(Icons.receipt_long_outlined, 'Bitácora', AppRoutes.activityLog),
                 route(Icons.settings_outlined, 'Ajustes', AppRoutes.settings),
+                ListTile(
+                  leading: const Icon(Icons.logout, color: AppColors.occupied),
+                  title: const Text('Cerrar sesión',
+                      style: TextStyle(color: AppColors.occupied)),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                  onTap: () async {
+                    final ok = await confirmDialog(context,
+                        title: '¿Cerrar sesión?',
+                        message: 'Tendrás que volver a entrar con tu correo y contraseña.',
+                        confirmLabel: 'Cerrar sesión',
+                        destructive: true);
+                    if (ok && context.mounted) await signOut(context);
+                  },
+                ),
               ],
             ),
           ),
@@ -312,7 +341,8 @@ class ProfileAvatar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final p = context.watch<ParkingController>().profile;
+    final p = context.watch<AuthController>().user ??
+        const UserProfile(id: 0, name: 'Alumno', studentId: '', email: '');
     final avatar = CircleAvatar(
       radius: radius,
       backgroundColor: AppColors.tan,

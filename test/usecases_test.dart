@@ -1,106 +1,236 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:parkmayab/core/constants.dart';
 import 'package:parkmayab/core/errors.dart';
+import 'package:parkmayab/domain/entities/announcement.dart';
 import 'package:parkmayab/domain/entities/geo_point.dart';
 import 'package:parkmayab/domain/entities/parking_slot.dart';
 import 'package:parkmayab/domain/entities/reservation.dart';
+import 'package:parkmayab/domain/entities/vehicle.dart';
 import 'package:parkmayab/domain/repositories/repositories.dart';
 import 'package:parkmayab/domain/repositories/services.dart';
 import 'package:parkmayab/domain/usecases/usecases.dart';
 
-/// Repositorios y GPS falsos en memoria: demuestran que el dominio no
-/// depende de SQLite ni de plugins (principio de inversión de dependencias).
-class FakeSlots implements SlotRepository {
-  final Map<int, ParkingSlot> data = {
-    1: const ParkingSlot(
-        id: 1, floor: 1, wing: 'A', number: 1, status: SlotStatus.free),
-  };
+/// Dobles en memoria: demuestran que el dominio no depende de la API,
+/// de SQLite ni de plugins (principio de inversión de dependencias).
+class FakeReservations implements ReservationRepository {
+  final created = <ReservationRequest>[];
+  final photos = <int, String>{};
+  final checkIns = <int>[];
+
+  Reservation _r(int id, ReservationStatus status) => Reservation(
+        id: id,
+        slotId: 1,
+        slotCode: 'A-01',
+        floor: 1,
+        wing: 'A',
+        plate: 'YUC-123',
+        status: status,
+        lat: 21.111,
+        lng: -89.6128,
+        createdAt: DateTime.now(),
+        expiresAt: DateTime.now().add(const Duration(minutes: 15)),
+      );
+
   @override
-  Future<void> seedIfEmpty() async {}
-  @override
-  Future<List<ParkingSlot>> getByFloor(int floor) async => data.values.toList();
-  @override
-  Future<ParkingSlot?> getById(int id) async => data[id];
-  @override
-  Future<void> updateStatus(int id, SlotStatus status) async {
-    final s = data[id]!;
-    data[id] = ParkingSlot(
-        id: s.id, floor: s.floor, wing: s.wing, number: s.number, status: status);
+  Future<Reservation> create(ReservationRequest request) async {
+    created.add(request);
+    return _r(created.length, ReservationStatus.active);
   }
+
+  @override
+  Future<void> attachPhoto(int id, String photoFile) async => photos[id] = photoFile;
+
+  @override
+  Future<Reservation> checkIn(int id, String qr) async {
+    checkIns.add(id);
+    return _r(id, ReservationStatus.used);
+  }
+
+  @override
+  Future<Reservation> checkOut(int id) async => _r(id, ReservationStatus.completed);
+  @override
+  Future<Reservation> cancel(int id) async => _r(id, ReservationStatus.cancelled);
+  @override
+  Future<Reservation?> current() async => null;
+  @override
+  Future<List<Reservation>> history({DateTime? from, DateTime? to}) async => const [];
 }
 
-class FakeReservations implements ReservationRepository {
-  final List<Reservation> items = [];
+class FakeVehicles implements VehicleRepository {
+  final saved = <Vehicle>[];
   @override
-  Future<int> insert(Reservation r) async {
-    items.add(r.copyWith(id: items.length + 1));
-    return items.length;
+  Future<Vehicle> create(Vehicle v) async {
+    saved.add(v);
+    return Vehicle(
+        id: saved.length,
+        plate: v.plate,
+        brand: v.brand,
+        model: v.model,
+        color: v.color,
+        year: v.year,
+        isElectric: v.isElectric,
+        insuranceExpires: v.insuranceExpires);
   }
 
   @override
-  Future<List<Reservation>> getAll() async => items;
+  Future<Vehicle> update(Vehicle v) async => v;
   @override
-  Future<Reservation?> getById(int id) async =>
-      items.where((r) => r.id == id).firstOrNull;
+  Future<void> delete(int id) async {}
   @override
-  Future<Reservation?> getCurrent() async =>
-      items.where((r) => r.isCurrent).lastOrNull;
+  Future<List<Vehicle>> list() async => saved;
+}
+
+class FakeLog implements ActivityLog {
+  final entries = <String>[];
   @override
-  Future<void> updateStatus(int id, ReservationStatus status) async {
-    final i = items.indexWhere((r) => r.id == id);
-    items[i] = items[i].copyWith(status: status);
-  }
+  Future<void> add(String type, String message) async => entries.add('$type: $message');
+  @override
+  Future<void> clear() async => entries.clear();
+  @override
+  Future<List<ActivityEntry>> read() async => const [];
+  @override
+  String get filePath => 'memoria';
 }
 
 class FakeLocation implements LocationService {
   FakeLocation(this.meters);
   final double meters;
   @override
-  Future<GeoPoint> currentPosition() async => const GeoPoint(21.0, -89.0);
+  Future<GeoPoint> currentPosition() async => const GeoPoint(21.11, -89.61);
   @override
   double distanceMeters(GeoPoint a, GeoPoint b) => meters;
 }
 
+Vehicle car({int id = 7, int daysOfInsurance = 30, int year = 2021, String plate = 'YUC-123-A'}) =>
+    Vehicle(
+      id: id,
+      plate: plate,
+      brand: 'Nissan',
+      model: 'Versa',
+      color: 'Gris',
+      year: year,
+      isElectric: false,
+      insuranceExpires: DateTime.now().add(Duration(days: daysOfInsurance)),
+    );
+
+const freeSlot = ParkingSlot(id: 3, floor: 1, wing: 'A', number: 3, status: SlotStatus.free);
+const accessibleSlot =
+    ParkingSlot(id: 1, floor: 1, wing: 'A', number: 1, status: SlotStatus.free, accessible: true);
+const campus = GeoPoint(21.111, -89.6128);
+
 void main() {
-  const campus = GeoPoint(21.0925, -89.6010);
+  late FakeReservations reservations;
+  late FakeLog log;
 
-  ({ReserveSlot reserve, ValidateGateQr validate, FakeSlots slots, FakeReservations res})
-      build(double distance) {
-    final slots = FakeSlots();
-    final res = FakeReservations();
-    final geo = CheckGeofence(FakeLocation(distance));
-    return (
-      reserve: ReserveSlot(slots, res, geo),
-      validate: ValidateGateQr(res, slots, ExpireStaleReservations(res, slots)),
-      slots: slots,
-      res: res,
-    );
-  }
+  ReserveSlot reserveWith(double meters) =>
+      ReserveSlot(reservations, CheckGeofence(FakeLocation(meters)), log);
 
-  test('no permite apartar fuera de los 2 km', () async {
-    final d = build(5000);
-    expect(
-      () => d.reserve(
-          slotId: 1, campus: campus, radiusMeters: 2000, bypassGeofence: false),
-      throwsA(isA<AppException>()),
-    );
+  Future<Reservation> reserve(ReserveSlot useCase,
+          {ParkingSlot slot = freeSlot,
+          Vehicle? vehicle,
+          bool accessible = false,
+          bool demo = false,
+          int hours = 2,
+          String? photo}) =>
+      useCase(
+        slot: slot,
+        vehicle: vehicle,
+        estimatedHours: hours,
+        needsAccessible: accessible,
+        campus: campus,
+        radiusMeters: 2000,
+        demo: demo,
+        photoFile: photo,
+      );
+
+  setUp(() {
+    reservations = FakeReservations();
+    log = FakeLog();
   });
 
-  test('aparta dentro del radio y marca el cajón como apartado', () async {
-    final d = build(500);
-    await d.reserve(
-        slotId: 1, campus: campus, radiusMeters: 2000, bypassGeofence: false);
-    expect(d.slots.data[1]!.status, SlotStatus.reserved);
-    expect(d.res.items.single.status, ReservationStatus.active);
+  group('ReserveSlot', () {
+    test('RN-06: exige un vehículo', () {
+      expect(reserve(reserveWith(100)), throwsA(isA<AppException>()));
+    });
+
+    test('RN-11: no aparta con el seguro vencido', () {
+      expect(reserve(reserveWith(100), vehicle: car(daysOfInsurance: -1)),
+          throwsA(isA<AppException>()));
+    });
+
+    test('RN-07: el cajón accesible requiere marcarlo', () async {
+      await expectLater(reserve(reserveWith(100), slot: accessibleSlot, vehicle: car()),
+          throwsA(isA<AppException>()));
+      final r = await reserve(reserveWith(100),
+          slot: accessibleSlot, vehicle: car(), accessible: true);
+      expect(r.status, ReservationStatus.active);
+    });
+
+    test('RN-01: fuera de 2 km falla, salvo en modo demostración', () async {
+      await expectLater(reserve(reserveWith(5000), vehicle: car()), throwsA(isA<AppException>()));
+      expect(reservations.created, isEmpty);
+      await reserve(reserveWith(5000), vehicle: car(), demo: true);
+      expect(reservations.created.single.demo, isTrue);
+    });
+
+    test('envía GPS, horas y vehículo; guarda la foto local y escribe la bitácora', () async {
+      final r = await reserve(reserveWith(300), vehicle: car(), hours: 5, photo: 'foto.jpg');
+      final req = reservations.created.single;
+      expect(req.vehicleId, 7);
+      expect(req.estimatedHours, 5);
+      expect(req.lat, 21.11);
+      expect(reservations.photos[r.id], 'foto.jpg');
+      expect(r.photoFile, 'foto.jpg');
+      expect(log.entries.single, startsWith('reserva:'));
+    });
+
+    test('valida el rango de horas (1 a 12)', () {
+      expect(reserve(reserveWith(100), vehicle: car(), hours: 13), throwsA(isA<AppException>()));
+    });
   });
 
-  test('el QR correcto registra la entrada; uno incorrecto falla', () async {
-    final d = build(500);
-    await d.reserve(
-        slotId: 1, campus: campus, radiusMeters: 2000, bypassGeofence: false);
-    expect(() => d.validate('OTRO-QR'), throwsA(isA<AppException>()));
-    await d.validate(AppConstants.gateQrPayload);
-    expect(d.res.items.single.status, ReservationStatus.used);
-    expect(d.slots.data[1]!.status, SlotStatus.occupied);
+  group('ValidateGateQr', () {
+    final active = Reservation(
+      id: 9,
+      slotId: 1,
+      slotCode: 'A-01',
+      floor: 1,
+      wing: 'A',
+      plate: 'YUC-123',
+      status: ReservationStatus.active,
+      lat: 0,
+      lng: 0,
+      createdAt: DateTime.now(),
+      expiresAt: DateTime.now().add(const Duration(minutes: 10)),
+    );
+
+    test('RN-05: rechaza un QR ajeno y no llama al servidor', () async {
+      await expectLater(ValidateGateQr(reservations, log)(active, 'OTRO'),
+          throwsA(isA<AppException>()));
+      expect(reservations.checkIns, isEmpty);
+    });
+
+    test('sin reserva no abre la pluma', () {
+      expect(ValidateGateQr(reservations, log)(null, AppConstants.gateQrPayload),
+          throwsA(isA<AppException>()));
+    });
+
+    test('con el QR correcto registra la entrada', () async {
+      final r = await ValidateGateQr(reservations, log)(active, AppConstants.gateQrPayload);
+      expect(r.status, ReservationStatus.used);
+      expect(reservations.checkIns, [9]);
+    });
+  });
+
+  group('SaveVehicle', () {
+    test('valida placas y año antes de enviar', () async {
+      final vehicles = FakeVehicles();
+      final save = SaveVehicle(vehicles, log);
+      await expectLater(save(car(id: 0, plate: 'X')), throwsA(isA<AppException>()));
+      await expectLater(save(car(id: 0, year: 1950)), throwsA(isA<AppException>()));
+      final saved = await save(car(id: 0));
+      expect(saved.id, 1);
+      expect(log.entries.single, contains('Registraste'));
+    });
   });
 }

@@ -1,9 +1,15 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/theme.dart';
+import '../../core/sync_status.dart';
+import '../../domain/entities/announcement.dart';
+import '../../domain/entities/parking_slot.dart';
 import '../../domain/entities/reservation.dart';
+import '../controllers/auth_controller.dart';
 import '../controllers/parking_controller.dart';
 import '../controllers/shell_controller.dart';
 import '../routes.dart';
@@ -33,21 +39,19 @@ class HomeScreen extends StatelessWidget {
               const SizedBox(width: 12),
               Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 Text('¡Bienvenido!', style: AppText.slab(size: 20)),
-                Text(c.profile.firstName,
+                Text(context.watch<AuthController>().user?.firstName ?? '',
                     style: const TextStyle(
                         color: AppColors.grey, fontSize: 16)),
               ]),
             ])),
+            if (context.watch<SyncStatus>().offline)
+              const Pad(Padding(
+                padding: EdgeInsets.only(top: 16),
+                child: _OfflineBanner(),
+              )),
             const SizedBox(height: 20),
-            Pad(Text.rich(TextSpan(
-              style: const TextStyle(fontSize: 16, color: AppColors.grey),
-              children: [
-                const TextSpan(text: 'Tu estacionamiento en\n'),
-                TextSpan(
-                    text: 'la Anáhuac Mayab',
-                    style: AppText.slab(size: 16, weight: FontWeight.w700)),
-              ],
-            ))),
+            if (c.announcements.isNotEmpty)
+              _AnnouncementCarousel(items: c.announcements),
             const SectionTag('Tu lugar', top: 16),
             Pad(c.current != null
                 ? ReservationPassCard(
@@ -305,10 +309,11 @@ class _OccupancyStrip extends StatelessWidget {
     final c = context.watch<ParkingController>();
     return SizedBox(
       height: 132,
-      child: FutureBuilder<List<FloorOccupancy>>(
-        future: c.occupancyFuture,
+      child: FutureBuilder<List<FloorSummary>>(
+        future: c.summaryFuture,
+        initialData: c.lastSummary,
         builder: (context, snap) {
-          if (snap.hasError) {
+          if (snap.hasError && !snap.hasData) {
             return Pad(Text('${snap.error}'));
           }
           if (!snap.hasData) {
@@ -363,6 +368,138 @@ class _OccupancyStrip extends StatelessWidget {
           );
         },
       ),
+    );
+  }
+}
+
+/// Aviso de que la app muestra datos guardados por falta de red.
+class _OfflineBanner extends StatelessWidget {
+  const _OfflineBanner();
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: AppColors.occupied.withValues(alpha: 0.1),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: const Row(children: [
+        Icon(Icons.cloud_off, color: AppColors.occupied),
+        SizedBox(width: 10),
+        Expanded(
+          child: Text('Sin conexión: mostrando los datos guardados en tu teléfono.',
+              style: TextStyle(color: AppColors.occupied, fontWeight: FontWeight.w600)),
+        ),
+      ]),
+    );
+  }
+}
+
+/// Carrusel de avisos del campus que avanza solo cada 4 segundos.
+class _AnnouncementCarousel extends StatefulWidget {
+  const _AnnouncementCarousel({required this.items});
+  final List<Announcement> items;
+
+  @override
+  State<_AnnouncementCarousel> createState() => _AnnouncementCarouselState();
+}
+
+class _AnnouncementCarouselState extends State<_AnnouncementCarousel> {
+  final _pages = PageController(viewportFraction: 0.9);
+  Timer? _timer;
+  int _page = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _timer = Timer.periodic(const Duration(seconds: 4), (_) {
+      if (!_pages.hasClients || widget.items.length < 2) return;
+      final next = (_page + 1) % widget.items.length;
+      _pages.animateToPage(next,
+          duration: const Duration(milliseconds: 550), curve: Curves.easeOutCubic);
+    });
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    _pages.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final items = widget.items;
+    return Column(children: [
+      SizedBox(
+        height: 170,
+        child: PageView.builder(
+          controller: _pages,
+          itemCount: items.length,
+          onPageChanged: (i) => setState(() => _page = i),
+          itemBuilder: (context, i) => Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 6),
+            child: _AnnouncementCard(item: items[i]),
+          ),
+        ),
+      ),
+      const SizedBox(height: 10),
+      Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+        for (var i = 0; i < items.length; i++)
+          AnimatedContainer(
+            duration: const Duration(milliseconds: 250),
+            margin: const EdgeInsets.symmetric(horizontal: 3),
+            width: i == _page ? 22 : 8,
+            height: 8,
+            decoration: BoxDecoration(
+              color: i == _page ? AppColors.orange : AppColors.line,
+              borderRadius: BorderRadius.circular(4),
+            ),
+          ),
+      ]),
+    ]);
+  }
+}
+
+class _AnnouncementCard extends StatelessWidget {
+  const _AnnouncementCard({required this.item});
+  final Announcement item;
+
+  @override
+  Widget build(BuildContext context) {
+    final fallback = Container(decoration: const BoxDecoration(gradient: AppColors.orangeGradient));
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(20),
+      child: Stack(fit: StackFit.expand, children: [
+        if (item.imageUrl != null)
+          Image.network(item.imageUrl!,
+              fit: BoxFit.cover, errorBuilder: (_, _, _) => fallback)
+        else
+          fallback,
+        const DecoratedBox(
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: [Color(0x00000000), Color(0xCC000000)],
+            ),
+          ),
+        ),
+        Positioned(
+          left: 16,
+          right: 16,
+          bottom: 14,
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(item.title, style: AppText.slab(size: 19, color: Colors.white)),
+            const SizedBox(height: 2),
+            Text(item.body,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(color: Colors.white, fontSize: 13)),
+          ]),
+        ),
+      ]),
     );
   }
 }

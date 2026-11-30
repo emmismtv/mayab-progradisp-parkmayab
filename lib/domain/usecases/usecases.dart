@@ -3,6 +3,7 @@ import '../../core/errors.dart';
 import '../entities/geo_point.dart';
 import '../entities/parking_slot.dart';
 import '../entities/reservation.dart';
+import '../entities/vehicle.dart';
 import '../repositories/repositories.dart';
 import '../repositories/services.dart';
 
@@ -29,115 +30,122 @@ class CheckGeofence {
   }
 }
 
-/// Libera automáticamente las reservas activas cuyo tiempo venció.
-class ExpireStaleReservations {
-  final ReservationRepository _reservations;
-  final SlotRepository _slots;
-  ExpireStaleReservations(this._reservations, this._slots);
-
-  Future<void> call() async {
-    final current = await _reservations.getCurrent();
-    if (current != null && current.isExpired) {
-      await _reservations.updateStatus(current.id!, ReservationStatus.expired);
-      await _slots.updateStatus(current.slotId, SlotStatus.free);
-    }
-  }
-}
-
-/// Aparta un cajón. Reglas de negocio:
-///  - solo una reserva en curso por usuario,
-///  - el cajón debe estar libre,
-///  - el usuario debe estar dentro del radio (salvo modo demo).
+/// Aparta un cajón. Valida en el teléfono lo que se puede validar sin red
+/// (para avisar rápido) y el servidor vuelve a validar todas las reglas.
 class ReserveSlot {
-  final SlotRepository _slots;
   final ReservationRepository _reservations;
   final CheckGeofence _geofence;
-  ReserveSlot(this._slots, this._reservations, this._geofence);
+  final ActivityLog _log;
+  ReserveSlot(this._reservations, this._geofence, this._log);
 
   Future<Reservation> call({
-    required int slotId,
+    required ParkingSlot slot,
+    required Vehicle? vehicle,
+    required int estimatedHours,
+    required bool needsAccessible,
     required GeoPoint campus,
     required double radiusMeters,
-    required bool bypassGeofence,
-    String? photoFile,
+    required bool demo,
     String? note,
+    String? photoFile,
   }) async {
-    final current = await _reservations.getCurrent();
-    if (current != null) {
-      throw AppException(
-          'Ya tienes una reserva en curso (${current.slotCode}).');
+    // RN-06
+    if (vehicle == null) {
+      throw const AppException('Selecciona uno de tus vehículos registrados.');
     }
-
-    final slot = await _slots.getById(slotId);
-    if (slot == null || slot.status != SlotStatus.free) {
-      throw const AppException('Ese cajón ya no está disponible.');
+    // RN-11
+    if (!vehicle.insuranceValid) {
+      throw AppException('El seguro del vehículo ${vehicle.plate} está vencido. Actualiza la fecha.');
     }
-
-    // Se captura el GPS justo al guardar la reserva.
+    if (estimatedHours < 1 || estimatedHours > 12) {
+      throw const AppException('El tiempo estimado debe ser de 1 a 12 horas.');
+    }
+    // RN-07
+    if (slot.accessible && !needsAccessible) {
+      throw const AppException('Ese cajón es accesible. Márcalo solo si lo necesitas.');
+    }
+    // RN-01: el GPS se captura justo al guardar la reserva.
     final geo = await _geofence(center: campus, radiusMeters: radiusMeters);
-    if (!geo.inside && !bypassGeofence) {
-      throw const AppException(
-          'Debes estar a menos de 2 km del campus para apartar.');
+    if (!geo.inside && !demo) {
+      throw AppException(
+          'Estás a ${(geo.distanceMeters / 1000).toStringAsFixed(1)} km. Debes estar a menos de 2 km del campus.');
     }
 
-    final now = DateTime.now();
-    final draft = Reservation(
+    final created = await _reservations.create(ReservationRequest(
       slotId: slot.id,
-      slotCode: slot.code,
-      floor: slot.floor,
-      wing: slot.wing,
-      createdAt: now,
-      expiresAt: now.add(const Duration(minutes: AppConstants.reservationMinutes)),
-      status: ReservationStatus.active,
+      vehicleId: vehicle.id,
       lat: geo.position.lat,
       lng: geo.position.lng,
-      photoFile: photoFile,
-      note: (note == null || note.trim().isEmpty) ? null : note.trim(),
-    );
-    final id = await _reservations.insert(draft);
-    await _slots.updateStatus(slot.id, SlotStatus.reserved);
-    return draft.copyWith(id: id);
+      estimatedHours: estimatedHours,
+      needsAccessible: needsAccessible,
+      note: note,
+      demo: demo,
+    ));
+    if (photoFile != null) await _reservations.attachPhoto(created.id, photoFile);
+    await _log.add('reserva', 'Apartaste el cajón ${created.slotCode} (piso ${created.floor}) con ${vehicle.plate}.');
+    return created.copyWith(photoFile: photoFile);
   }
 }
 
-/// Valida el QR de la pluma y "abre" la entrada.
+/// Valida el QR de la pluma y registra la entrada en el servidor (RN-05).
 class ValidateGateQr {
   final ReservationRepository _reservations;
-  final SlotRepository _slots;
-  final ExpireStaleReservations _expire;
-  ValidateGateQr(this._reservations, this._slots, this._expire);
+  final ActivityLog _log;
+  ValidateGateQr(this._reservations, this._log);
 
-  Future<Reservation> call(String raw) async {
+  Future<Reservation> call(Reservation? current, String raw) async {
     if (raw.trim() != AppConstants.gateQrPayload) {
       throw const AppException('Este QR no pertenece a la pluma de ParkMayab.');
     }
-    await _expire();
-    final current = await _reservations.getCurrent();
     if (current == null) {
-      throw const AppException(
-          'No tienes una reserva activa (o ya expiró). Aparta un lugar primero.');
+      throw const AppException('No tienes una reserva activa. Aparta un lugar primero.');
     }
     if (current.status == ReservationStatus.used) {
       throw const AppException('Ya registraste tu entrada.');
     }
-    await _reservations.updateStatus(current.id!, ReservationStatus.used);
-    await _slots.updateStatus(current.slotId, SlotStatus.occupied);
-    return current.copyWith(status: ReservationStatus.used);
+    final r = await _reservations.checkIn(current.id, raw.trim());
+    await _log.add('entrada', 'Entraste por la pluma rumbo al cajón ${r.slotCode}.');
+    return r;
   }
 }
 
-/// Cancela una reserva activa o termina una visita (salida del usuario).
-/// En ambos casos el cajón vuelve a quedar libre.
+/// Cancela una reserva apartada o registra la salida si ya estaba estacionado.
 class CloseReservation {
   final ReservationRepository _reservations;
-  final SlotRepository _slots;
-  CloseReservation(this._reservations, this._slots);
+  final ActivityLog _log;
+  CloseReservation(this._reservations, this._log);
 
-  Future<void> call(Reservation r) async {
-    final target = r.status == ReservationStatus.active
-        ? ReservationStatus.cancelled
-        : ReservationStatus.completed;
-    await _reservations.updateStatus(r.id!, target);
-    await _slots.updateStatus(r.slotId, SlotStatus.free);
+  Future<Reservation> call(Reservation r) async {
+    if (r.status == ReservationStatus.active) {
+      final done = await _reservations.cancel(r.id);
+      await _log.add('cancelación', 'Cancelaste la reserva del cajón ${r.slotCode}.');
+      return done;
+    }
+    final done = await _reservations.checkOut(r.id);
+    await _log.add('salida', 'Saliste del estacionamiento (cajón ${r.slotCode}).');
+    return done;
+  }
+}
+
+/// Registra o edita un vehículo validando el formulario.
+class SaveVehicle {
+  final VehicleRepository _vehicles;
+  final ActivityLog _log;
+  SaveVehicle(this._vehicles, this._log);
+
+  static final _plate = RegExp(r'^[A-Z0-9-]{5,12}$');
+
+  Future<Vehicle> call(Vehicle v) async {
+    final plate = v.plate.trim().toUpperCase();
+    if (!_plate.hasMatch(plate)) {
+      throw const AppException('Placas inválidas: usa de 5 a 12 letras, números o guiones.');
+    }
+    final maxYear = DateTime.now().year + 1;
+    if (v.year < 1980 || v.year > maxYear) {
+      throw AppException('El año debe estar entre 1980 y $maxYear.');
+    }
+    final saved = v.id == 0 ? await _vehicles.create(v) : await _vehicles.update(v);
+    await _log.add('vehículo', '${v.id == 0 ? 'Registraste' : 'Actualizaste'} el vehículo ${saved.plate}.');
+    return saved;
   }
 }

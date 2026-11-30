@@ -3,37 +3,53 @@
 /// active -> expired | cancelled
 enum ReservationStatus { active, used, completed, expired, cancelled }
 
-/// Una reserva de cajón. Funciona como "entrada del diario" de la app:
-/// guarda foto, nota dictada y coordenadas GPS del momento de apartar.
+/// Una reserva de cajón. Los datos vienen del servidor; la foto del vehículo
+/// se queda guardada solo en el teléfono.
 class Reservation {
-  final int? id;
+  final int id;
   final int slotId;
   final String slotCode;
   final int floor;
   final String wing;
-  final DateTime createdAt;
-  final DateTime expiresAt;
+  final bool accessible;
+  final int? vehicleId;
+  final String plate;
   final ReservationStatus status;
+  final int estimatedHours;
+  final bool needsAccessible;
+  final String? note;
   final double lat;
   final double lng;
+  final int distanceM;
+  final DateTime createdAt;
+  final DateTime expiresAt;
+  final DateTime? checkedInAt;
+  final DateTime? checkedOutAt;
 
-  /// Solo el nombre del archivo; ver [AppPaths].
+  /// Solo el nombre del archivo; ver [AppPaths]. Vive en la base local.
   final String? photoFile;
-  final String? note;
 
   const Reservation({
-    this.id,
+    required this.id,
     required this.slotId,
     required this.slotCode,
     required this.floor,
     required this.wing,
-    required this.createdAt,
-    required this.expiresAt,
+    this.accessible = false,
+    this.vehicleId,
+    required this.plate,
     required this.status,
+    this.estimatedHours = 2,
+    this.needsAccessible = false,
+    this.note,
     required this.lat,
     required this.lng,
+    this.distanceM = 0,
+    required this.createdAt,
+    required this.expiresAt,
+    this.checkedInAt,
+    this.checkedOutAt,
     this.photoFile,
-    this.note,
   });
 
   bool get isExpired =>
@@ -43,18 +59,50 @@ class Reservation {
   bool get isCurrent =>
       status == ReservationStatus.active || status == ReservationStatus.used;
 
-  Reservation copyWith({int? id, ReservationStatus? status}) => Reservation(
-        id: id ?? this.id,
+  Reservation copyWith({ReservationStatus? status, String? photoFile}) =>
+      Reservation(
+        id: id,
         slotId: slotId,
         slotCode: slotCode,
         floor: floor,
         wing: wing,
-        createdAt: createdAt,
-        expiresAt: expiresAt,
+        accessible: accessible,
+        vehicleId: vehicleId,
+        plate: plate,
         status: status ?? this.status,
+        estimatedHours: estimatedHours,
+        needsAccessible: needsAccessible,
+        note: note,
         lat: lat,
         lng: lng,
-        photoFile: photoFile,
-        note: note,
+        distanceM: distanceM,
+        createdAt: createdAt,
+        expiresAt: expiresAt,
+        checkedInAt: checkedInAt,
+        checkedOutAt: checkedOutAt,
+        photoFile: photoFile ?? this.photoFile,
       );
+}
+
+/// Datos que el alumno captura en el formulario de nueva reserva.
+class ReservationRequest {
+  final int slotId;
+  final int vehicleId;
+  final double lat;
+  final double lng;
+  final int estimatedHours;
+  final bool needsAccessible;
+  final String? note;
+  final bool demo;
+
+  const ReservationRequest({
+    required this.slotId,
+    required this.vehicleId,
+    required this.lat,
+    required this.lng,
+    required this.estimatedHours,
+    required this.needsAccessible,
+    this.note,
+    this.demo = false,
+  });
 }

@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 
 import '../../core/constants.dart';
+import '../../core/sync_status.dart';
 import '../../core/errors.dart';
 import '../../core/theme.dart';
 import '../controllers/parking_controller.dart';
@@ -66,6 +67,22 @@ class SettingsScreen extends StatelessWidget {
                   icon: const Icon(Icons.my_location),
                   label: const Text('Calibrar campus aquí'),
                 ),
+              ),
+            ]),
+          )),
+          const SectionTag('Servidor'),
+          Pad(SoftCard(
+            child: Row(children: [
+              Icon(context.watch<SyncStatus>().offline ? Icons.cloud_off : Icons.cloud_done,
+                  color: context.watch<SyncStatus>().offline ? AppColors.occupied : AppColors.free),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text(context.watch<SyncStatus>().offline ? 'Sin conexión' : 'Conectado',
+                      style: const TextStyle(fontWeight: FontWeight.w600)),
+                  const Text(AppConstants.apiBaseUrl,
+                      style: TextStyle(color: AppColors.grey, fontSize: 12)),
+                ]),
               ),
             ]),
           )),

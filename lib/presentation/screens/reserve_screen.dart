@@ -7,13 +7,16 @@ import '../../core/constants.dart';
 import '../../core/errors.dart';
 import '../../core/theme.dart';
 import '../../domain/entities/parking_slot.dart';
+import '../../domain/entities/vehicle.dart';
 import '../../domain/repositories/services.dart';
 import '../controllers/parking_controller.dart';
 import '../controllers/shell_controller.dart';
+import '../routes.dart';
 import '../widgets/common.dart';
 
-/// Formulario de nueva reserva: foto (cámara/galería), nota dictada por voz
-/// y captura del GPS al confirmar.
+/// Formulario de nueva reserva: vehículo (lista), horas estimadas (número),
+/// cajón accesible (lógico), foto (cámara/galería), nota dictada por voz y
+/// captura del GPS al confirmar.
 class ReserveScreen extends StatefulWidget {
   const ReserveScreen({super.key, required this.slot});
   final ParkingSlot slot;
@@ -25,6 +28,9 @@ class ReserveScreen extends StatefulWidget {
 class _ReserveScreenState extends State<ReserveScreen> {
   final _noteCtrl = TextEditingController();
   String? _photoFile;
+  int? _vehicleId;
+  int _hours = 2;
+  late bool _accessible = widget.slot.accessible;
   bool _listening = false;
   String _noteBeforeDictation = '';
 
@@ -89,8 +95,14 @@ class _ReserveScreenState extends State<ReserveScreen> {
     if (!mounted) return;
     final controller = context.read<ParkingController>();
     try {
+      final vehicles = controller.vehicles;
+      final vehicle = vehicles.where((v) => v.id == _vehicleId).firstOrNull ??
+          (vehicles.length == 1 ? vehicles.first : null);
       await controller.reserve(
-        slotId: widget.slot.id,
+        slot: widget.slot,
+        vehicle: vehicle,
+        estimatedHours: _hours,
+        needsAccessible: _accessible,
         photoFile: _photoFile,
         note: _noteCtrl.text,
       );
@@ -111,7 +123,11 @@ class _ReserveScreenState extends State<ReserveScreen> {
   @override
   Widget build(BuildContext context) {
     final s = widget.slot;
-    final g = context.watch<ParkingController>().geofence;
+    final c = context.watch<ParkingController>();
+    final g = c.geofence;
+    final vehicles = c.vehicles;
+    _vehicleId ??= vehicles.where((v) => v.insuranceValid).firstOrNull?.id ??
+        vehicles.firstOrNull?.id;
 
     return Scaffold(
       appBar: brandAppBar(context, title: 'Nueva reserva', dark: true),
@@ -126,7 +142,42 @@ class _ReserveScreenState extends State<ReserveScreen> {
             const InfoChip(Icons.timer_outlined,
                 '${AppConstants.reservationMinutes} min para llegar'),
             const InfoChip(Icons.login, 'Entrada 1'),
+            if (s.accessible) const InfoChip(Icons.accessible, 'Cajón accesible'),
           ])),
+          const SectionTag('Tu vehículo'),
+          Pad(vehicles.isEmpty
+              ? SoftCard(
+                  onTap: () => Navigator.pushNamed(context, AppRoutes.vehicleForm),
+                  child: const Row(children: [
+                    Icon(Icons.add_circle_outline, color: AppColors.orange),
+                    SizedBox(width: 12),
+                    Expanded(child: Text('Registra un vehículo para poder apartar')),
+                    Icon(Icons.chevron_right, color: AppColors.grey),
+                  ]),
+                )
+              : _VehiclePicker(
+                  vehicles: vehicles,
+                  value: _vehicleId,
+                  onChanged: (id) => setState(() => _vehicleId = id),
+                )),
+          const SectionTag('Detalles de la visita'),
+          Pad(_HoursField(
+            hours: _hours,
+            onChanged: (h) => setState(() => _hours = h),
+          )),
+          const SizedBox(height: 4),
+          Pad(SwitchListTile.adaptive(
+            contentPadding: EdgeInsets.zero,
+            activeTrackColor: AppColors.orange,
+            secondary: Icon(Icons.accessible,
+                color: _accessible ? AppColors.orange : AppColors.grey),
+            title: const Text('Necesito cajón accesible'),
+            subtitle: Text(s.accessible
+                ? 'Este cajón es para movilidad reducida.'
+                : 'Movilidad reducida o permiso especial.'),
+            value: _accessible,
+            onChanged: (v) => setState(() => _accessible = v),
+          )),
           const SectionTag('Foto de tu vehículo'),
           Pad(_PhotoPicker(
             photoFile: _photoFile,
@@ -328,6 +379,94 @@ class _MicButton extends StatelessWidget {
           ],
         ),
       ),
+    ]);
+  }
+}
+
+class _VehiclePicker extends StatelessWidget {
+  const _VehiclePicker({required this.vehicles, required this.value, required this.onChanged});
+  final List<Vehicle> vehicles;
+  final int? value;
+  final ValueChanged<int?> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    return DropdownButtonFormField<int>(
+      initialValue: value,
+      isExpanded: true,
+      decoration: const InputDecoration(
+          labelText: 'Vehículo', prefixIcon: Icon(Icons.directions_car_outlined)),
+      items: [
+        for (final v in vehicles)
+          DropdownMenuItem(
+            value: v.id,
+            child: Text(
+              v.insuranceValid ? v.label : '${v.label} (seguro vencido)',
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(color: v.insuranceValid ? null : AppColors.occupied),
+            ),
+          ),
+      ],
+      onChanged: onChanged,
+    );
+  }
+}
+
+/// Campo numérico de horas estimadas (1 a 12) con botones − y +.
+class _HoursField extends StatefulWidget {
+  const _HoursField({required this.hours, required this.onChanged});
+  final int hours;
+  final ValueChanged<int> onChanged;
+
+  @override
+  State<_HoursField> createState() => _HoursFieldState();
+}
+
+class _HoursFieldState extends State<_HoursField> {
+  late final _ctrl = TextEditingController(text: '${widget.hours}');
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  void _set(int h) {
+    final v = h.clamp(1, 12);
+    _ctrl.text = '$v';
+    widget.onChanged(v);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(children: [
+      const Icon(Icons.schedule, color: AppColors.orange),
+      const SizedBox(width: 12),
+      const Expanded(
+        child: Text('Horas estimadas en el campus',
+            style: TextStyle(fontWeight: FontWeight.w600)),
+      ),
+      IconButton.filledTonal(
+          onPressed: () => _set(widget.hours - 1), icon: const Icon(Icons.remove)),
+      SizedBox(
+        width: 56,
+        child: TextField(
+          controller: _ctrl,
+          textAlign: TextAlign.center,
+          keyboardType: TextInputType.number,
+          inputFormatters: [
+            FilteringTextInputFormatter.digitsOnly,
+            LengthLimitingTextInputFormatter(2),
+          ],
+          decoration: const InputDecoration(contentPadding: EdgeInsets.symmetric(vertical: 12)),
+          onChanged: (t) {
+            final h = int.tryParse(t);
+            if (h != null) widget.onChanged(h.clamp(1, 12));
+          },
+        ),
+      ),
+      IconButton.filledTonal(
+          onPressed: () => _set(widget.hours + 1), icon: const Icon(Icons.add)),
     ]);
   }
 }

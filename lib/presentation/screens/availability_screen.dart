@@ -1,9 +1,12 @@
+import 'dart:async';
+
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/constants.dart';
+import '../../core/sync_status.dart';
 import '../../core/theme.dart';
 import '../../domain/entities/parking_slot.dart';
 import '../controllers/parking_controller.dart';
@@ -12,13 +15,42 @@ import '../routes.dart';
 import '../widgets/common.dart';
 
 /// Plano del piso: alas A y B a los lados del carril central.
-class AvailabilityScreen extends StatelessWidget {
+/// Mientras está visible, se actualiza cada 5 segundos desde el servidor,
+/// así se ven en vivo los cajones que apartan otros alumnos.
+class AvailabilityScreen extends StatefulWidget {
   const AvailabilityScreen({super.key});
+
+  @override
+  State<AvailabilityScreen> createState() => _AvailabilityScreenState();
+}
+
+class _AvailabilityScreenState extends State<AvailabilityScreen> {
+  Timer? _timer;
+
+  @override
+  void initState() {
+    super.initState();
+    _timer = Timer.periodic(const Duration(seconds: AppConstants.livePollSeconds), (_) {
+      if (!mounted) return;
+      final shell = context.read<ShellController>();
+      // Solo consulta si la sección Lugares está en pantalla.
+      if (shell.index == Tabs.spots && ModalRoute.of(context)?.isCurrent == true) {
+        context.read<ParkingController>().pollFloor(shell.floor);
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
     final c = context.watch<ParkingController>();
     final shell = context.watch<ShellController>();
+    final offline = context.watch<SyncStatus>().offline;
 
     return Scaffold(
       appBar: brandAppBar(context, title: 'Lugares'),
@@ -83,21 +115,31 @@ class AvailabilityScreen extends StatelessWidget {
             ),
           Expanded(
             child: FutureBuilder<List<ParkingSlot>>(
-              future: c.slotsOfFloor(shell.floor),
+              future: c.floorFuture(shell.floor),
+              initialData: c.lastSlots(shell.floor),
               builder: (context, snap) {
-                if (snap.hasError) {
-                  return Center(child: Text('${snap.error}'));
+                if (snap.hasError && !snap.hasData) {
+                  return EmptyState(
+                    icon: Icons.cloud_off,
+                    title: 'Sin datos',
+                    message: '${snap.error}',
+                    action: FilledButton(
+                      onPressed: () => c.pollFloor(shell.floor),
+                      child: const Text('Reintentar'),
+                    ),
+                  );
                 }
                 if (!snap.hasData) {
                   return const Center(
                       child: CircularProgressIndicator.adaptive());
                 }
                 return RefreshIndicator.adaptive(
-                  onRefresh: c.refreshReservation,
+                  onRefresh: () => c.pollFloor(shell.floor),
                   child: _FloorPlan(
                     slots: snap.data!,
                     enabled: c.current == null && c.canReserve,
                     canReserve: c.canReserve,
+                    live: _LiveBadge(offline: offline, updatedAt: c.liveUpdatedAt),
                   ),
                 );
               },
@@ -131,10 +173,12 @@ class _FloorPlan extends StatelessWidget {
     required this.slots,
     required this.enabled,
     required this.canReserve,
+    required this.live,
   });
   final List<ParkingSlot> slots;
   final bool enabled;
   final bool canReserve;
+  final Widget live;
 
   @override
   Widget build(BuildContext context) {
@@ -154,8 +198,10 @@ class _FloorPlan extends StatelessWidget {
         Row(children: [
           Text('$free', style: AppText.slab(size: 26, color: AppColors.free)),
           const SizedBox(width: 6),
-          Text('de ${slots.length} lugares libres',
+          Text('de ${slots.length} libres',
               style: const TextStyle(color: AppColors.grey, fontSize: 15)),
+          const Spacer(),
+          live,
         ]),
         if (!canReserve)
           const Padding(
@@ -236,6 +282,9 @@ class _SlotTile extends StatelessWidget {
         ),
     };
     final tappable = enabled && slot.status == SlotStatus.free;
+    final shownIcon = slot.mine
+        ? Icons.star_rounded
+        : (icon ?? (slot.accessible ? Icons.accessible : null));
 
     return Container(
       height: 50,
@@ -244,7 +293,7 @@ class _SlotTile extends StatelessWidget {
         color: bg,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(10),
-          side: BorderSide(color: color, width: 1.5),
+          side: BorderSide(color: slot.mine ? AppColors.orange : color, width: slot.mine ? 3 : 1.5),
         ),
         child: InkWell(
           borderRadius: BorderRadius.circular(10),
@@ -258,8 +307,8 @@ class _SlotTile extends StatelessWidget {
           child: Row(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              if (icon != null) ...[
-                Icon(icon, color: color, size: 18),
+              if (shownIcon != null) ...[
+                Icon(shownIcon, color: slot.mine ? AppColors.orange : color, size: 18),
                 const SizedBox(width: 6),
               ],
               Text(slot.code,
@@ -271,6 +320,34 @@ class _SlotTile extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+}
+
+/// Indicador "En vivo" con la hora de la última actualización.
+class _LiveBadge extends StatelessWidget {
+  const _LiveBadge({required this.offline, required this.updatedAt});
+  final bool offline;
+  final DateTime? updatedAt;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = offline ? AppColors.occupied : AppColors.free;
+    final time = updatedAt == null
+        ? ''
+        : ' · ${updatedAt!.hour.toString().padLeft(2, '0')}:${updatedAt!.minute.toString().padLeft(2, '0')}:${updatedAt!.second.toString().padLeft(2, '0')}';
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(20),
+      ),
+      child: Row(mainAxisSize: MainAxisSize.min, children: [
+        Icon(offline ? Icons.cloud_off : Icons.circle, size: offline ? 14 : 9, color: color),
+        const SizedBox(width: 6),
+        Text(offline ? 'Sin conexión' : 'En vivo$time',
+            style: TextStyle(color: color, fontWeight: FontWeight.w700, fontSize: 12)),
+      ]),
     );
   }
 }

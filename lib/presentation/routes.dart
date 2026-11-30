@@ -2,30 +2,40 @@ import 'package:flutter/material.dart';
 
 import '../domain/entities/parking_slot.dart';
 import '../domain/entities/reservation.dart';
+import '../domain/entities/vehicle.dart';
+import 'screens/activity_log_screen.dart';
+import 'screens/auth_screens.dart';
 import 'screens/detail_screen.dart';
 import 'screens/reserve_screen.dart';
 import 'screens/scanner_screen.dart';
 import 'screens/settings_screen.dart';
-import 'screens/shell_screen.dart';
+import 'screens/vehicles_screen.dart';
 
-/// Rutas nombradas. La raíz ("/") contiene las secciones del Drawer
-/// (Inicio, Lugares, Mi pase, Historial, Perfil); el resto se apilan
-/// encima con Navigator y la transición nativa de cada plataforma.
+/// Rutas nombradas. La raíz ("/") decide entre el login y las secciones del
+/// Drawer (Inicio, Lugares, Mi pase, Historial, Perfil, Vehículos); el resto
+/// se apilan encima con Navigator y la transición nativa de cada plataforma.
+/// Los datos viajan entre pantallas en `RouteSettings.arguments`.
 class AppRoutes {
   AppRoutes._();
   static const home = '/';
+  static const register = '/registro';
   static const reserve = '/reservar';
   static const scanner = '/escaner';
   static const detail = '/detalle';
   static const settings = '/ajustes';
+  static const vehicleForm = '/vehiculo';
+  static const activityLog = '/bitacora';
 
   static Route<dynamic> onGenerateRoute(RouteSettings s) {
     final Widget page = switch (s.name) {
+      register => const RegisterScreen(),
       reserve => ReserveScreen(slot: s.arguments as ParkingSlot),
       scanner => const ScannerScreen(),
       detail => DetailScreen(reservation: s.arguments as Reservation),
       settings => const SettingsScreen(),
-      _ => const ShellScreen(),
+      vehicleForm => VehicleFormScreen(vehicle: s.arguments as Vehicle?),
+      activityLog => const ActivityLogScreen(),
+      _ => const AuthGate(),
     };
     return MaterialPageRoute(settings: s, builder: (_) => page);
   }

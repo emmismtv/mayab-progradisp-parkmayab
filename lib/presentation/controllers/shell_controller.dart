@@ -8,6 +8,7 @@ class Tabs {
   static const pass = 2;
   static const history = 3;
   static const profile = 4;
+  static const vehicles = 5;
 }
 
 /// Estado de la sección activa del Drawer (solo UI, sin lógica de negocio).

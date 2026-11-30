@@ -7,6 +7,7 @@ import 'guide_screen.dart';
 import 'history_screen.dart';
 import 'home_screen.dart';
 import 'profile_screen.dart';
+import 'vehicles_screen.dart';
 
 /// Estructura principal: secciones que se eligen desde el Drawer lateral.
 /// Cada sección tiene su propio Scaffold con AppBar y Drawer.
@@ -24,6 +25,7 @@ class ShellScreen extends StatelessWidget {
         GuideScreen(),
         HistoryScreen(),
         ProfileScreen(),
+        VehiclesScreen(),
       ],
     );
   }

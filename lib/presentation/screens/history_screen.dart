@@ -9,18 +9,55 @@ import '../controllers/shell_controller.dart';
 import '../routes.dart';
 import '../widgets/common.dart';
 
-/// Historial de visitas guardadas en SQLite, cargado con FutureBuilder.
+/// Historial de visitas consultado al servidor (con copia local sin red),
+/// cargado con FutureBuilder y filtrable por rango de fechas.
 class HistoryScreen extends StatelessWidget {
   const HistoryScreen({super.key});
+
+  Future<void> _pickRange(BuildContext context) async {
+    final c = context.read<ParkingController>();
+    final now = DateTime.now();
+    final range = await showDateRangePicker(
+      context: context,
+      firstDate: DateTime(now.year - 2),
+      lastDate: now,
+      initialDateRange: c.historyRange,
+      helpText: 'Filtrar visitas por fecha',
+      saveText: 'Aplicar',
+      locale: const Locale('es'),
+    );
+    if (range != null) c.setHistoryRange(range);
+  }
 
   @override
   Widget build(BuildContext context) {
     final c = context.watch<ParkingController>();
+    final range = c.historyRange;
+    final fmt = DateFormat('dd MMM', 'es');
 
     return Scaffold(
-      appBar: brandAppBar(context, title: 'Historial'),
+      appBar: brandAppBar(context, title: 'Historial', actions: [
+        IconButton(
+          tooltip: 'Filtrar por fechas',
+          onPressed: () => _pickRange(context),
+          icon: const Icon(Icons.date_range),
+        ),
+      ]),
       drawer: const AppDrawer(),
-      body: FutureBuilder<List<Reservation>>(
+      body: Column(children: [
+        if (range != null)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+            child: Row(children: [
+              InputChip(
+                avatar: const Icon(Icons.date_range, size: 18),
+                label: Text('${fmt.format(range.start)} – ${fmt.format(range.end)}'),
+                onPressed: () => _pickRange(context),
+                onDeleted: () => c.setHistoryRange(null),
+              ),
+            ]),
+          ),
+        Expanded(child: FutureBuilder<List<Reservation>>(
         future: c.historyFuture,
         builder: (context, snap) {
           if (snap.hasError) {
@@ -34,6 +71,13 @@ class HistoryScreen extends StatelessWidget {
             return const Center(child: CircularProgressIndicator.adaptive());
           }
           final items = snap.data!;
+          if (items.isEmpty && range != null) {
+            return const EmptyState(
+              icon: Icons.event_busy,
+              title: 'Sin visitas en esas fechas',
+              message: 'Prueba con otro rango o quita el filtro.',
+            );
+          }
           if (items.isEmpty) {
             return EmptyState(
               icon: Icons.history,
@@ -59,7 +103,8 @@ class HistoryScreen extends StatelessWidget {
             ),
           );
         },
-      ),
+      )),
+      ]),
     );
   }
 }
@@ -93,7 +138,7 @@ class _VisitCard extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text('Cajón ${r.slotCode} · Piso ${r.floor}',
+                Text('Cajón ${r.slotCode} · Piso ${r.floor} · ${r.plate}',
                     style: AppText.slab(size: 17)),
                 const SizedBox(height: 8),
                 Wrap(spacing: 8, runSpacing: 8, children: [
