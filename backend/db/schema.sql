@@ -2,6 +2,8 @@
 -- Ejecutar: psql -U parkmayab -d parkmayab -f db/schema.sql
 -- Crea las tablas desde cero (borra las existentes).
 
+DROP TABLE IF EXISTS schema_version CASCADE;
+DROP TABLE IF EXISTS permits CASCADE;
 DROP TABLE IF EXISTS gate_events CASCADE;
 DROP TABLE IF EXISTS reservations CASCADE;
 DROP TABLE IF EXISTS vehicles CASCADE;
@@ -9,13 +11,15 @@ DROP TABLE IF EXISTS slots CASCADE;
 DROP TABLE IF EXISTS announcements CASCADE;
 DROP TABLE IF EXISTS users CASCADE;
 
--- Alumnos registrados. RN-08: solo correos institucionales @anahuac.mx.
+-- Usuarios. RN-08: solo correos institucionales @anahuac.mx.
+-- role: 'student' (alumno) o 'caa' (personal de CAA que autoriza permisos).
 CREATE TABLE users (
   id            SERIAL PRIMARY KEY,
   name          VARCHAR(120) NOT NULL,
   student_id    VARCHAR(20)  NOT NULL UNIQUE,
   email         VARCHAR(160) NOT NULL UNIQUE CHECK (email ILIKE '%@anahuac.mx'),
   password_hash VARCHAR(100) NOT NULL,
+  role          VARCHAR(10)  NOT NULL DEFAULT 'student' CHECK (role IN ('student', 'caa')),
   created_at    TIMESTAMPTZ  NOT NULL DEFAULT now()
 );
 
@@ -38,11 +42,12 @@ CREATE INDEX vehicles_user_idx ON vehicles(user_id);
 -- El estado (libre/apartado/ocupado) no se guarda aquí: se calcula a partir
 -- de las reservas vigentes, así todos los alumnos ven lo mismo.
 CREATE TABLE slots (
-  id         SERIAL PRIMARY KEY,
-  floor      SMALLINT   NOT NULL CHECK (floor BETWEEN 1 AND 10),
-  wing       CHAR(1)    NOT NULL CHECK (wing IN ('A', 'B')),
-  number     SMALLINT   NOT NULL CHECK (number BETWEEN 1 AND 99),
-  accessible BOOLEAN    NOT NULL DEFAULT FALSE,
+  id     SERIAL PRIMARY KEY,
+  floor  SMALLINT    NOT NULL CHECK (floor BETWEEN 1 AND 10),
+  wing   CHAR(1)     NOT NULL CHECK (wing IN ('A', 'B')),
+  number SMALLINT    NOT NULL CHECK (number BETWEEN 1 AND 99),
+  -- regular, accessible (movilidad reducida, azul) o electric (vehículo eléctrico, verde)
+  kind   VARCHAR(10) NOT NULL DEFAULT 'regular' CHECK (kind IN ('regular', 'accessible', 'electric')),
   UNIQUE (floor, wing, number)
 );
 
@@ -98,9 +103,33 @@ CREATE TABLE announcements (
   priority   SMALLINT     NOT NULL DEFAULT 0
 );
 
+-- Permisos para cajones exclusivos. El alumno sube una foto del comprobante
+-- (credencial de movilidad reducida o tarjeta de circulación del eléctrico)
+-- y alguien de CAA lo aprueba o rechaza.
+CREATE TABLE permits (
+  id            SERIAL PRIMARY KEY,
+  user_id       INTEGER      NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  type          VARCHAR(10)  NOT NULL CHECK (type IN ('accessible', 'electric')),
+  vehicle_id    INTEGER      REFERENCES vehicles(id) ON DELETE CASCADE,
+  status        VARCHAR(10)  NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'approved', 'rejected')),
+  note          VARCHAR(300),
+  evidence      BYTEA        NOT NULL,
+  evidence_mime VARCHAR(40)  NOT NULL,
+  reviewer_id   INTEGER      REFERENCES users(id),
+  review_note   VARCHAR(300),
+  created_at    TIMESTAMPTZ  NOT NULL DEFAULT now(),
+  reviewed_at   TIMESTAMPTZ,
+  -- El permiso de eléctrico es por vehículo; el de movilidad reducida, por alumno.
+  CHECK ((type = 'electric') = (vehicle_id IS NOT NULL))
+);
+-- RN-14: una sola solicitud pendiente o aprobada por tipo (y por vehículo).
+CREATE UNIQUE INDEX permits_one_open
+  ON permits(user_id, type, COALESCE(vehicle_id, 0)) WHERE status IN ('pending', 'approved');
+CREATE INDEX permits_status_idx ON permits(status, created_at);
+
 -- Vista con el estado calculado de cada cajón (la usa GET /slots).
 CREATE VIEW slot_status AS
-SELECT s.id, s.floor, s.wing, s.number, s.accessible,
+SELECT s.id, s.floor, s.wing, s.number, s.kind,
        CASE
          WHEN r.status = 'used'   THEN 'occupied'
          WHEN r.status = 'active' THEN 'reserved'
@@ -110,3 +139,7 @@ SELECT s.id, s.floor, s.wing, s.number, s.accessible,
 FROM slots s
 LEFT JOIN reservations r
   ON r.slot_id = s.id AND r.status IN ('active', 'used');
+
+-- Versión del esquema (la API aplica las migraciones pendientes al arrancar).
+CREATE TABLE schema_version (version INTEGER NOT NULL);
+INSERT INTO schema_version VALUES (2);

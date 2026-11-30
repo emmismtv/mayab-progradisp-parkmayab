@@ -1,6 +1,7 @@
 const jwt = require('jsonwebtoken');
 const config = require('../config');
-const { unauthorized } = require('../errors');
+const users = require('../repositories/userRepository');
+const { unauthorized, forbidden } = require('../errors');
 
 // Exige un token "Authorization: Bearer <jwt>" y deja el id del alumno en req.userId.
 function requireAuth(req, _res, next) {
@@ -16,4 +17,18 @@ function requireAuth(req, _res, next) {
   }
 }
 
-module.exports = { requireAuth };
+// Exige además un rol (p. ej. 'caa'). Se usa después de requireAuth.
+function requireRole(role) {
+  return async (req, _res, next) => {
+    try {
+      const user = await users.findById(req.userId);
+      if (!user) return next(unauthorized());
+      if (user.role !== role) return next(forbidden('FORBIDDEN', 'Solo el personal de CAA puede hacer esto.'));
+      return next();
+    } catch (err) {
+      return next(err);
+    }
+  };
+}
+
+module.exports = { requireAuth, requireRole };

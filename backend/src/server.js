@@ -1,11 +1,12 @@
 const config = require('./config');
 const { createApp } = require('./app');
-const { migrate } = require('./migrate');
+const { migrate, ensureCaaAccount } = require('./migrate');
 
 // Punto de entrada: prepara la base (si está vacía) y levanta el servidor HTTP.
 async function main() {
-  const created = await migrate();
-  if (created) console.log('Base de datos inicializada (schema.sql + seed.sql).');
+  const result = await migrate();
+  if (result) console.log(result);
+  if (await ensureCaaAccount()) console.log('Cuenta de CAA lista.');
   createApp().listen(config.port, () => {
     console.log(`ParkMayab API escuchando en el puerto ${config.port}`);
   });

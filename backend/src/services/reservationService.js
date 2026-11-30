@@ -5,6 +5,7 @@ const { distanceMeters } = require('../geo');
 const reservations = require('../repositories/reservationRepository');
 const slots = require('../repositories/slotRepository');
 const vehicles = require('../repositories/vehicleRepository');
+const permits = require('../repositories/permitRepository');
 const { badRequest, conflict, forbidden, gone, notFound, unprocessable } = require('../errors');
 
 const createSchema = z.object({
@@ -52,9 +53,18 @@ async function create(userId, body) {
     const slot = await slots.lockById(data.slotId, db);
     if (!slot) throw notFound('Ese cajón no existe.');
 
-    // RN-07: los cajones accesibles solo para quien lo solicita.
-    if (slot.accessible && !data.needsAccessible) {
-      throw unprocessable('ACCESSIBLE_ONLY', 'Ese cajón es accesible. Márcalo solo si lo necesitas.');
+    // RN-07: cajón accesible (azul) solo con permiso de movilidad reducida aprobado por CAA.
+    if (slot.kind === 'accessible' && !(await permits.isApproved(userId, 'accessible', null, db))) {
+      throw forbidden('PERMIT_REQUIRED', `El cajón ${slot.code} es para movilidad reducida. Solicita tu permiso a CAA en la app.`);
+    }
+    // RN-13: cajón eléctrico (verde) solo con vehículo eléctrico con permiso aprobado por CAA.
+    if (slot.kind === 'electric') {
+      if (!vehicle.isElectric) {
+        throw unprocessable('ELECTRIC_ONLY', `El cajón ${slot.code} es solo para vehículos eléctricos.`);
+      }
+      if (!(await permits.isApproved(userId, 'electric', vehicle.id, db))) {
+        throw forbidden('PERMIT_REQUIRED', `Tu vehículo ${vehicle.plate} aún no tiene el permiso de eléctrico aprobado por CAA.`);
+      }
     }
 
     // RN-03: el cajón debe estar libre.
@@ -68,7 +78,7 @@ async function create(userId, body) {
       plate: vehicle.plate,
       slotId: slot.id,
       estimatedHours: data.estimatedHours,
-      needsAccessible: data.needsAccessible,
+      needsAccessible: slot.kind === 'accessible',
       note: data.note || null,
       lat: data.lat,
       lng: data.lng,

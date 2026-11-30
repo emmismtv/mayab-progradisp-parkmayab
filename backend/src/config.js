@@ -13,6 +13,12 @@ const config = {
   },
   reservationMinutes: Number(env.RESERVATION_MINUTES || 15),
   gateQr: env.GATE_QR || 'PARKMAYAB|ENTRADA-1',
+  // Cuenta del personal de CAA (se crea o actualiza al arrancar si ambas existen).
+  caa: {
+    email: env.CAA_EMAIL || '',
+    password: env.CAA_PASSWORD || '',
+    name: env.CAA_NAME || 'Centro de Atención al Alumno',
+  },
   // Permite el "modo demostración" de la app (apartar fuera del radio).
   allowDemo: (env.ALLOW_DEMO || 'true') === 'true',
 };

@@ -3,7 +3,8 @@
 API REST de ParkMayab: Node.js 22 + Express 5 + PostgreSQL 16.
 
 - **Producción:** https://lightapps-parkmayab-api.e8y8er.easypanel.host/api
-- **Cuenta de demostración:** `demo@anahuac.mx` / `ParkMayab2026`
+- **Cuenta de demostración (alumno):** `demo@anahuac.mx` / `ParkMayab2026`
+- **Cuenta de CAA:** se crea al arrancar con `CAA_EMAIL` y `CAA_PASSWORD` (variables de entorno, nunca en el código)
 
 ## Estructura por capas
 
@@ -15,8 +16,9 @@ API REST de ParkMayab: Node.js 22 + Express 5 + PostgreSQL 16.
 | `src/middleware` | Autenticación JWT y manejo de errores |
 | `db/schema.sql` | Script de creación de la base de datos |
 | `db/seed.sql` | Datos iniciales (cajones, alumno demo, avisos) |
+| `db/migrations/` | Cambios para bases creadas con versiones anteriores |
 
-Al arrancar, la API crea las tablas y los datos iniciales si la base está vacía.
+Al arrancar, la API crea las tablas y los datos iniciales si la base está vacía, o aplica las migraciones pendientes si ya existía.
 
 ## Ejecutar en local
 
@@ -34,7 +36,7 @@ npm test
 
 ## Endpoints
 
-Todas las rutas empiezan con `/api`. Las marcadas con 🔒 requieren `Authorization: Bearer <token>`.
+Todas las rutas empiezan con `/api`. Las marcadas con 🔒 requieren `Authorization: Bearer <token>`; las marcadas con 🛡️, además, una cuenta con rol `caa`.
 
 | Método | Ruta | Descripción |
 |---|---|---|
@@ -55,6 +57,12 @@ Todas las rutas empiezan con `/api`. Las marcadas con 🔒 requieren `Authorizat
 | POST 🔒 | `/reservations/:id/checkin` | Entrada por la pluma (QR) |
 | POST 🔒 | `/reservations/:id/checkout` | Salida del estacionamiento |
 | DELETE 🔒 | `/reservations/:id` | Cancelar reserva |
+| GET 🔒 | `/permits` | Mis solicitudes de permiso |
+| POST 🔒 | `/permits` | Solicitar permiso (foto del comprobante en base64) |
+| GET 🔒 | `/permits/:id/evidence` | Foto del comprobante (dueño o CAA) |
+| GET 🛡️ | `/caa/permits?status=pending` | Solicitudes para revisión (solo CAA) |
+| POST 🛡️ | `/caa/permits/:id/approve` | Aprobar (solo CAA) |
+| POST 🛡️ | `/caa/permits/:id/reject` | Rechazar con motivo (solo CAA) |
 
 Los errores tienen la forma `{ "error": { "code": "SLOT_TAKEN", "message": "…" } }`.
 
@@ -68,11 +76,16 @@ Los errores tienen la forma `{ "error": { "code": "SLOT_TAKEN", "message": "…"
 | RN-04 | La reserva vence a los 15 minutos y libera el cajón |
 | RN-05 | La pluma solo abre con su QR y una reserva vigente |
 | RN-06 | La reserva usa uno de los vehículos del alumno |
-| RN-07 | Los cajones accesibles solo se asignan a quien lo solicita |
+| RN-07 | Los cajones accesibles (azules) solo con permiso de movilidad reducida aprobado por CAA |
 | RN-08 | Solo correos institucionales `@anahuac.mx` |
 | RN-09 | Contraseña de al menos 8 caracteres |
 | RN-10 | No se borra el vehículo de la reserva en curso |
 | RN-11 | No se aparta con el seguro del vehículo vencido |
+| RN-12 | Hay cajones exclusivos ya establecidos: 6 accesibles y 6 para eléctricos |
+| RN-13 | Los cajones eléctricos (verdes) solo con un vehículo eléctrico cuyo permiso aprobó CAA |
+| RN-14 | Una sola solicitud pendiente o aprobada por tipo de permiso (y por vehículo) |
+| RN-15 | Solo CAA aprueba o rechaza; el rechazo requiere motivo |
+| RN-16 | El comprobante es una foto JPG o PNG de máximo 3 MB |
 
 ## Variables de entorno
 
@@ -83,3 +96,4 @@ Los errores tienen la forma `{ "error": { "code": "SLOT_TAKEN", "message": "…"
 | `PORT` | Puerto HTTP (3000) |
 | `CAMPUS_LAT`, `CAMPUS_LNG`, `CAMPUS_RADIUS_M` | Centro y radio de la geocerca |
 | `ALLOW_DEMO` | Permite el modo demostración de la app |
+| `CAA_EMAIL`, `CAA_PASSWORD` | Cuenta del personal de CAA que aprueba permisos |

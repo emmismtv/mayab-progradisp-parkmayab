@@ -14,6 +14,9 @@ function errorHandler(err, _req, res, _next) {
       error: { code: 'VALIDATION', message: field ? `${field}: ${issue.message}` : issue.message },
     });
   }
+  if (err.type === 'entity.too.large') {
+    return res.status(413).json({ error: { code: 'TOO_LARGE', message: 'La foto es demasiado grande (máximo 3 MB).' } });
+  }
   if (err.type === 'entity.parse.failed') {
     return res.status(400).json({ error: { code: 'BAD_JSON', message: 'El cuerpo no es JSON válido.' } });
   }

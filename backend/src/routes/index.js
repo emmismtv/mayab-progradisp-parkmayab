@@ -1,9 +1,10 @@
 const { Router } = require('express');
-const { requireAuth } = require('../middleware/auth');
+const { requireAuth, requireRole } = require('../middleware/auth');
 const auth = require('../services/authService');
 const vehicles = require('../services/vehicleService');
 const slots = require('../services/slotService');
 const reservations = require('../services/reservationService');
+const permits = require('../services/permitService');
 const announcements = require('../repositories/announcementRepository');
 const { pool } = require('../db');
 const { badRequest } = require('../errors');
@@ -50,5 +51,19 @@ router.post('/reservations', requireAuth, async (req, res) => res.status(201).js
 router.post('/reservations/:id/checkin', requireAuth, async (req, res) => res.json(await reservations.checkIn(req.userId, idParam(req), req.body)));
 router.post('/reservations/:id/checkout', requireAuth, async (req, res) => res.json(await reservations.checkOut(req.userId, idParam(req))));
 router.delete('/reservations/:id', requireAuth, async (req, res) => res.json(await reservations.cancel(req.userId, idParam(req))));
+
+// ---- Permisos para cajones exclusivos (alumno)
+router.get('/permits', requireAuth, async (req, res) => res.json(await permits.mine(req.userId)));
+router.post('/permits', requireAuth, async (req, res) => res.status(201).json(await permits.submit(req.userId, req.body)));
+router.get('/permits/:id/evidence', requireAuth, async (req, res) => {
+  const file = await permits.evidence(req.userId, idParam(req));
+  res.set('Cache-Control', 'private, max-age=300').type(file.evidence_mime).send(file.evidence);
+});
+
+// ---- Panel CAA
+const caa = [requireAuth, requireRole('caa')];
+router.get('/caa/permits', ...caa, async (req, res) => res.json(await permits.listForReview(req.query.status)));
+router.post('/caa/permits/:id/approve', ...caa, async (req, res) => res.json(await permits.review(req.userId, idParam(req), true, req.body)));
+router.post('/caa/permits/:id/reject', ...caa, async (req, res) => res.json(await permits.review(req.userId, idParam(req), false, req.body)));
 
 module.exports = router;

@@ -9,7 +9,8 @@ const toSlot = (r, userId) => ({
   wing: r.wing,
   number: r.number,
   code: code(r),
-  accessible: r.accessible,
+  kind: r.kind,
+  accessible: r.kind === 'accessible',
   status: r.status,
   mine: r.holder_id != null && r.holder_id === userId,
 });

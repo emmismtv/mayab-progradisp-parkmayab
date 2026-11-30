@@ -2,7 +2,7 @@ const { pool } = require('../db');
 
 // Acceso a reservations y gate_events.
 const SELECT = `
-  SELECT r.*, s.floor, s.wing, s.number, s.accessible
+  SELECT r.*, s.floor, s.wing, s.number, s.kind AS slot_kind
   FROM reservations r JOIN slots s ON s.id = r.slot_id`;
 
 const toReservation = (r) => r && {
@@ -11,7 +11,8 @@ const toReservation = (r) => r && {
   slotCode: `${r.wing}-${String(r.number).padStart(2, '0')}`,
   floor: r.floor,
   wing: r.wing,
-  accessible: r.accessible,
+  slotKind: r.slot_kind,
+  accessible: r.slot_kind === 'accessible',
   vehicleId: r.vehicle_id,
   plate: r.plate,
   status: r.status,

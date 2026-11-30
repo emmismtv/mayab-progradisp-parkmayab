@@ -26,6 +26,9 @@ services:
       PORT: 3000
       DATABASE_URL: postgres://parkmayab:parkmayab@db:5432/parkmayab
       JWT_SECRET: desarrollo-local-no-usar-en-produccion
+      # Cuenta CAA solo para desarrollo local (en producción se define en EasyPanel)
+      CAA_EMAIL: caa.local@anahuac.mx
+      CAA_PASSWORD: caa-local-123
     ports:
       - "3000:3000"
 

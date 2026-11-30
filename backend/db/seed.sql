@@ -3,13 +3,20 @@
 --   psql -U parkmayab -d parkmayab -f db/seed.sql
 --
 -- Cuenta de demostración: demo@anahuac.mx / ParkMayab2026
+-- La cuenta de CAA no está aquí: la crea la API con CAA_EMAIL y CAA_PASSWORD.
 
 CREATE EXTENSION IF NOT EXISTS pgcrypto;  -- crypt() genera hashes bcrypt compatibles con la API
 
--- 1) Edificio: 3 pisos × alas A y B × 10 cajones. Los cajones 1 y 2 del piso 1
---    son accesibles (RN-07).
-INSERT INTO slots (floor, wing, number, accessible)
-SELECT f, w, n, (f = 1 AND n <= 2)
+-- 1) Edificio: 3 pisos × alas A y B × 10 cajones.
+--    Accesibles (azules): cajones 1 y 2 del piso 1 y cajón 1 del piso 2.
+--    Eléctricos (verdes): cajones 9 y 10 del piso 1 y cajón 10 del piso 2.
+INSERT INTO slots (floor, wing, number, kind)
+SELECT f, w, n,
+       CASE
+         WHEN (f = 1 AND n <= 2) OR (f = 2 AND n = 1)   THEN 'accessible'
+         WHEN (f = 1 AND n >= 9) OR (f = 2 AND n = 10)  THEN 'electric'
+         ELSE 'regular'
+       END
 FROM generate_series(1, 3) AS f,
      unnest(ARRAY['A', 'B']) AS w,
      generate_series(1, 10) AS n
@@ -29,7 +36,7 @@ DROP TABLE IF EXISTS occupied;
 CREATE TEMP TABLE occupied AS
 SELECT id AS slot_id, row_number() OVER (ORDER BY id) AS rn
 FROM slots
-WHERE NOT accessible
+WHERE kind = 'regular'
   AND (floor * 31 + number * 17 + CASE WHEN wing = 'A' THEN 0 ELSE 5 END) % 10 < 4;
 
 INSERT INTO users (name, student_id, email, password_hash)
@@ -63,4 +70,5 @@ INSERT INTO announcements (title, body, image, category, ends_at, priority) VALU
   ('Bienvenido a ParkMayab', 'Aparta tu cajón antes de llegar y entra escaneando el QR de la pluma.', 'bienvenida.jpg', 'info', now() + interval '365 days', 3),
   ('Mantenimiento piso 3', 'El sábado se pintarán los cajones del ala B del piso 3.', 'mantenimiento.jpg', 'alerta', now() + interval '365 days', 2),
   ('Semana Anáhuac', 'Del 1 al 5 de diciembre habrá más visitantes: llega con tiempo.', 'evento.jpg', 'evento', now() + interval '365 days', 1),
-  ('Cajones accesibles', 'Los cajones 1 y 2 del piso 1 están reservados para movilidad reducida.', 'accesible.jpg', 'info', now() + interval '365 days', 0);
+  ('Cajones accesibles', 'Los cajones azules son para movilidad reducida. Solicita tu permiso a CAA desde la app.', 'accesible.jpg', 'info', now() + interval '365 days', 0),
+  ('Cajones para eléctricos', 'Los cajones verdes son para vehículos eléctricos con permiso aprobado por CAA.', 'electricos.jpg', 'info', now() + interval '365 days', 0);

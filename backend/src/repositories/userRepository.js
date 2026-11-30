@@ -1,9 +1,11 @@
 const { pool } = require('../db');
 
 // Acceso a la tabla users. Nunca devuelve password_hash fuera de findByEmail.
-const PUBLIC = 'id, name, student_id, email, created_at';
+const PUBLIC = 'id, name, student_id, email, role, created_at';
 
-const toUser = (r) => r && { id: r.id, name: r.name, studentId: r.student_id, email: r.email, createdAt: r.created_at };
+const toUser = (r) => r && {
+  id: r.id, name: r.name, studentId: r.student_id, email: r.email, role: r.role, createdAt: r.created_at,
+};
 
 async function create({ name, studentId, email, passwordHash }) {
   const { rows } = await pool.query(

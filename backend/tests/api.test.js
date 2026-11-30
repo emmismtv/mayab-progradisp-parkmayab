@@ -5,7 +5,7 @@ const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const request = require('supertest');
 const { createApp } = require('../src/app');
-const { migrate } = require('../src/migrate');
+const { migrate, ensureCaaAccount } = require('../src/migrate');
 const { pool } = require('../src/db');
 
 const app = createApp();
@@ -30,10 +30,15 @@ async function newStudent(n) {
 
 async function freeSlot(auth, floor = 2) {
   const res = await request(app).get(`/api/slots?floor=${floor}`).set(auth);
-  return res.body.find((s) => s.status === 'free' && !s.accessible);
+  return res.body.find((s) => s.status === 'free' && s.kind === 'regular');
 }
 
-before(async () => { await migrate({ force: true }); });
+const CAA = { email: 'caa.pruebas@anahuac.mx', password: 'caa-pruebas-123', name: 'CAA Pruebas' };
+
+before(async () => {
+  await migrate({ force: true });
+  await ensureCaaAccount(CAA);
+});
 after(async () => { await pool.end(); });
 
 test('el registro exige correo institucional y no permite duplicados', async () => {
@@ -88,24 +93,86 @@ test('RN-01: no se puede apartar a más de 2 km (salvo modo demostración)', asy
   assert.equal(demo.status, 201);
 });
 
-test('RN-02 y RN-07: una reserva por alumno; cajón accesible solo si se solicita', async () => {
-  const { auth, vehicleId } = await newStudent('a');
-  const slots = (await request(app).get('/api/slots?floor=1').set(auth)).body;
-  const accessible = slots.find((s) => s.accessible && s.status === 'free');
+const EVIDENCE = Buffer.alloc(300, 7).toString('base64'); // "foto" de prueba
 
-  const denied = await request(app).post('/api/reservations').set(auth)
-    .send({ slotId: accessible.id, vehicleId, ...CAMPUS });
-  assert.equal(denied.status, 422);
+async function caaAuth() {
+  const res = await request(app).post('/api/auth/login').send({ email: CAA.email, password: CAA.password });
+  assert.equal(res.status, 200);
+  assert.equal(res.body.user.role, 'caa');
+  return { Authorization: `Bearer ${res.body.token}` };
+}
 
-  const ok = await request(app).post('/api/reservations').set(auth)
-    .send({ slotId: accessible.id, vehicleId, ...CAMPUS, needsAccessible: true, estimatedHours: 4 });
-  assert.equal(ok.status, 201);
-  assert.equal(ok.body.estimatedHours, 4);
-
+test('RN-02: una sola reserva vigente por alumno', async () => {
+  const { auth, vehicleId } = await newStudent('u');
+  assert.equal((await request(app).post('/api/reservations').set(auth)
+    .send({ slotId: (await freeSlot(auth)).id, vehicleId, ...CAMPUS })).status, 201);
   const second = await request(app).post('/api/reservations').set(auth)
     .send({ slotId: (await freeSlot(auth)).id, vehicleId, ...CAMPUS });
   assert.equal(second.status, 409);
   assert.equal(second.body.error.code, 'HAS_RESERVATION');
+});
+
+test('RN-07 y RN-15: cajón accesible solo con permiso aprobado por CAA', async () => {
+  const { auth, vehicleId } = await newStudent('a');
+  const slots = (await request(app).get('/api/slots?floor=1').set(auth)).body;
+  const blue = slots.find((s) => s.kind === 'accessible' && s.status === 'free');
+
+  const denied = await request(app).post('/api/reservations').set(auth).send({ slotId: blue.id, vehicleId, ...CAMPUS });
+  assert.equal(denied.status, 403);
+  assert.equal(denied.body.error.code, 'PERMIT_REQUIRED');
+
+  const permit = await request(app).post('/api/permits').set(auth)
+    .send({ type: 'accessible', note: 'Credencial de movilidad', evidence: EVIDENCE });
+  assert.equal(permit.status, 201);
+  assert.equal(permit.body.status, 'pending');
+  // RN-14: no se duplica la solicitud
+  assert.equal((await request(app).post('/api/permits').set(auth)
+    .send({ type: 'accessible', evidence: EVIDENCE })).status, 409);
+  // Un alumno no puede aprobar
+  assert.equal((await request(app).post(`/api/caa/permits/${permit.body.id}/approve`).set(auth)).status, 403);
+
+  const caa = await caaAuth();
+  const pending = (await request(app).get('/api/caa/permits?status=pending').set(caa)).body;
+  assert.ok(pending.some((p) => p.id === permit.body.id));
+  const img = await request(app).get(`/api/permits/${permit.body.id}/evidence`).set(caa);
+  assert.equal(img.status, 200);
+  assert.equal(img.headers['content-type'], 'image/jpeg');
+
+  const approved = await request(app).post(`/api/caa/permits/${permit.body.id}/approve`).set(caa).send({});
+  assert.equal(approved.body.status, 'approved');
+
+  const ok = await request(app).post('/api/reservations').set(auth).send({ slotId: blue.id, vehicleId, ...CAMPUS });
+  assert.equal(ok.status, 201);
+  assert.equal(ok.body.slotKind, 'accessible');
+});
+
+test('RN-13: cajón eléctrico solo con eléctrico aprobado; el rechazo pide motivo', async () => {
+  const { auth, vehicleId } = await newStudent('el');
+  const green = (await request(app).get('/api/slots?floor=1').set(auth)).body
+    .find((s) => s.kind === 'electric' && s.status === 'free');
+
+  const notElectric = await request(app).post('/api/reservations').set(auth).send({ slotId: green.id, vehicleId, ...CAMPUS });
+  assert.equal(notElectric.body.error.code, 'ELECTRIC_ONLY');
+  assert.equal((await request(app).post('/api/permits').set(auth)
+    .send({ type: 'electric', vehicleId, evidence: EVIDENCE })).body.error.code, 'NOT_ELECTRIC');
+
+  await pool.query('UPDATE vehicles SET is_electric = TRUE WHERE id = $1', [vehicleId]);
+  assert.equal((await request(app).post('/api/reservations').set(auth)
+    .send({ slotId: green.id, vehicleId, ...CAMPUS })).body.error.code, 'PERMIT_REQUIRED');
+
+  const caa = await caaAuth();
+  const first = (await request(app).post('/api/permits').set(auth).send({ type: 'electric', vehicleId, evidence: EVIDENCE })).body;
+  assert.equal((await request(app).post(`/api/caa/permits/${first.id}/reject`).set(caa).send({})).status, 400);
+  const rejected = await request(app).post(`/api/caa/permits/${first.id}/reject`).set(caa).send({ note: 'Foto ilegible' });
+  assert.equal(rejected.body.status, 'rejected');
+
+  const second = (await request(app).post('/api/permits').set(auth).send({ type: 'electric', vehicleId, evidence: EVIDENCE })).body;
+  await request(app).post(`/api/caa/permits/${second.id}/approve`).set(caa).send({ note: 'Tarjeta válida' });
+  const mine = (await request(app).get('/api/permits').set(auth)).body;
+  assert.deepEqual(mine.map((p) => p.status).sort(), ['approved', 'rejected']);
+
+  const ok = await request(app).post('/api/reservations').set(auth).send({ slotId: green.id, vehicleId, ...CAMPUS });
+  assert.equal(ok.status, 201);
 });
 
 test('RN-03: dos alumnos apartando el mismo cajón a la vez → solo uno lo obtiene', async () => {
